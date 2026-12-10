@@ -1,4 +1,6 @@
-# Luskwood Board
+# Second Life property trading board game
+
+This instance is branded as the Luskwood Board.
 
 A property-trading board game for Second Life, built as a single linkset. The engine itself is generic: every resident-facing string, including the game title, the jail name, the space names and the card decks, comes from one notecard. This instance is branded for Luskwood, with spaces named after real Luskwood locations (Luskwood General Store, Eltee Head Pub, Tehama Estates, the Cornfield jail, and so on) and two event decks, Fate and the Community Fund.
 
@@ -13,6 +15,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative o
 ## Trademarks
 
 - The Luskwood name, the game title, the jail name, the space names used here, and the board art belong to Luskwood. Using this code does not grant any right to those trademarks. If you build your own game from this code, rename all resident-facing strings so your game does not trade on Luskwood's marks. Every one of those strings lives in the `board-data.txt` notecard: the game title (the t| line, which falls back to the board root prim's name if omitted), the jail place name (the j| line, which falls back to the word "jail"), the 40 space names, and both card decks. Rebranding is a text edit, no LSL changes needed.
+- Second Life is a trademark of Linden Research, Inc. This project is not affiliated with or endorsed by Linden Research.
 - Names of the classic property-trading board game genre are trademarks of Hasbro. This project deliberately avoids them: the decks are "Fate" and "Community Fund", the jail corner is "Visiting the Cornfield", and no genre trademark words appear in the scripts or the notecard. Keep it that way in any derivative.
 
 ## Files
