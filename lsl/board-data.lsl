@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.3
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.4
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -17,6 +17,8 @@
 //
 // NOTECARD FORMAT (file: board-data.txt in the repository):
 //   - lines starting with # and blank lines are ignored
+//   - t|Game title                shown in menus and the ready whisper;
+//                                  falls back to the board prim name
 //   - d|Name|type|price|group     one deed, 40 lines in board order 0..39
 //   - f|Card text|effect         one Fate card (no "|" in the text)
 //   - u|Card text|effect         one Community Fund card
@@ -155,7 +157,9 @@ mainWin(key id, integer money, integer jail) {
         return;
     }
     gCtx = "main";
-    showWin(id, "Luskwood Board. Money: L$" + (string)money,
+    string t = llLinksetDataRead("title");
+    if (t == "") t = llGetObjectName();
+    showWin(id, t + ". Money: L$" + (string)money,
             ["Roll", "Build", "Status"]);
 }
 // the build window: eligible spaces are full color groups owned by the
@@ -328,7 +332,9 @@ ncStart() {
 ncLine(string line) {
     list p = llParseString2List(line, ["|"], []);
     string kind = llList2String(p, 0);
-    if (kind == "d" && llGetListLength(p) >= 5) {
+    if (kind == "t" && llGetListLength(p) >= 2) {
+        llLinksetDataWrite("title", llList2String(p, 1));
+    } else if (kind == "d" && llGetListLength(p) >= 5) {
         gDeedBuf += [llDumpList2String(llList2List(p, 1, -1), "|")];
     } else if (kind == "f" && llGetListLength(p) >= 3) {
         if (gFateN > 0) gFate += ",";

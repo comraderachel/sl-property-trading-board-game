@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.5.0
+// LUSKWOOD BOARD - GAME ENGINE  v0.5.1
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -286,6 +286,15 @@ integer utilsOwned(integer pRow) {
 // admin channel), shows the dialogs and relays raw input back as one
 // line commands. This script keeps every decision, including WHICH
 // dialog to show and what each button means.
+// the game title shown in menus and the ready whisper: the "title"
+// linkset key (seeded from the notecard) or, before it exists,
+// the board root prim's own name
+string boardTitle() {
+    string t = llLinksetDataRead("title");
+    if (t == "") t = llGetObjectName();
+    return t;
+}
+
 // num 7403 = engine to UI, num 7404 = UI to engine.
 sendU(string cmd) {
     llMessageLinked(LINK_THIS, 7403, cmd, "");
@@ -701,7 +710,7 @@ doReset() {
 // touch_start bodies minus the LSL plumbing.
 uAdmin(string msg) {
     if (msg == "menu") {
-        uDialog("owner", llGetOwner(), "Luskwood Board owner menu",
+        uDialog("owner", llGetOwner(), boardTitle() + " owner menu",
                 ["Free Memory", "Dump State", "Dice Test",
                  "Calibrate", "End Game", "Reset"]);
     } else if (msg == "calibrate" || msg == "Calibrate") {
@@ -873,7 +882,7 @@ tryBoot() {
     // the boot poll timer stops here; the game re-arms it when needed
     if (!gInGame) llSetTimerEvent(0.0);
     sendSync();
-    whisper("Luskwood Board ready. Touch to join. Owner: channel 1, " +
+    whisper(boardTitle() + " ready. Touch to join. Owner: channel 1, " +
             "say 'menu' for the owner menu.");
     llOwnerSay("MEM ready " + (string)llGetFreeMemory());
 }

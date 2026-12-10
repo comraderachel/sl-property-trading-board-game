@@ -7,6 +7,9 @@
 #
 # Format:
 #   Lines starting with # and blank lines are ignored.
+#   t|Game title                 the title shown in menus and the ready
+#                                message; if omitted, the board root prim's
+#                                own name is used
 #   d|Name|type|price|group    one deed, 40 lines in board order 0..39
 #   f|Card text|effect        one Fate card (do not use "|" inside the text)
 #   u|Card text|effect        one Community Fund card
@@ -20,9 +23,13 @@
 #   (back 3 spaces), nex (nearest rail). The effect is a three-letter verb
 #   plus a bare number; got10 is valid, goto10 is not.
 #
-# The names below are real Luskwood locations and belong to Luskwood. If you
-# build your own game with this code, replace every name and card text here
-# with your own, and keep it clear of Luskwood's and Hasbro's trademarks.
+# The names, title and card texts below belong to Luskwood. If you build your
+# own game with this code, replace every name and card text here with your
+# own, and keep it clear of Luskwood's and Hasbro's trademarks.
+
+# ---- game title ------------------------------------------------------------
+
+t|Luskwood Board
 
 # ---- 40 deeds in board order (0 = GO first) --------------------------------
 
