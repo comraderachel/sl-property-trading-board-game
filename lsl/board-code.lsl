@@ -1,6 +1,6 @@
 
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.3.2 DRAFT
+// LUSKWOOD BOARD - GAME ENGINE  v0.4.0 DRAFT
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -31,6 +31,13 @@
 //                           hotel; the board tints it HOUSE_COLOR or
 //                           HOTEL_COLOR on bind, so the object itself
 //                           can stay neutral
+//
+// ALSO REQUIRED: a second script "Board Data" in this same root prim.
+// It seeds the game tables into LINKSET DATA (region-side storage that
+// does not count against script memory; the engine's 64 KB Mono budget
+// could not hold the tables). Keys it writes: deed0..deed39, chance,
+// chest, coords. The engine reads rows on demand with llLinksetDataRead
+// and waits at boot until the data is present.
 //
 // Messaging (per design):
 //   llWhisper   public table narration
@@ -87,99 +94,7 @@ integer G_YELLOW= 6;
 integer G_RED   = 7;
 integer G_BROWN = 8;    // brown band (Dance Drink or Die, Morris Sandbox)
 
-// ===========================================================================
-// DEED TABLE - 40 spaces, board order, GO first.
-// Format per row: name|type|price|group  (then commas between rows)
-// VERIFIED 2026-12-10: names/positions from the probe touch capture + her
-// corrections + a high-res vision pass over the board art. Structure is
-// classic: 22 properties in 8 groups, 4 stations, 2 utilities, 3 Chance,
-// 3 Chest, 2 taxes. Remaining VERIFY flags: pink order 11/13/14, utility
-// name+price at 12, Linden Bell price at 15, Teleport Stones price at 25.
-// Count must stay exactly 40 rows.
-// ===========================================================================
-string DEED_CSV;   // filled by buildTables() in state_entry. LSL forbids
-                   // operators and casts in global initializers, so the
-                   // table cannot be concatenated at global scope.
-// NOTE: fix the row count, railroads (the art shows at least Linden Bell and a
-// second station) and the DBlue group once you verify against the texture.
-
-// Rent model while custom rent ladders are unknown: base rent = price/10,
-// full color group doubles base, each house multiplies (1,2,4,8,16),
-// hotel = 5 houses. REPLACE with printed rent ladders when you have them.
-// Railroads: 25/50/100/200 by count owned. Utilities: 4x/10x dice roll.
-
-// ============================================================================
-// CARD DECKS - themed placeholders; edit freely. Format: text|effect
-// effect grammar: pay<N>, get<N>, goto<N>, jail, back3, nearest rail (nextrail)
-// ============================================================================
-string CHANCE_CSV;  // filled by buildTables()
-string CHEST_CSV;   // filled by buildTables()
-
-// Built at runtime because LSL forbids operators in global initializers.
-// Called as the first thing in state_entry, before anything reads these.
-buildTables() {
-    DEED_CSV = "GO|" + (string)T_GO + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Dance Drink or Die|" + (string)T_PROP + "|60|" + (string)G_BROWN + ",";
-    DEED_CSV += "Community Chest|" + (string)T_CHEST + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Morris Sandbox|" + (string)T_PROP + "|60|" + (string)G_BROWN + ",";
-    DEED_CSV += "Pay Land Tier|" + (string)T_TAX + "|150|" + (string)G_NONE + ","; // VERIFY amount (read L$150)
-    DEED_CSV += "Milkyway Stargate|" + (string)T_RAIL + "|200|" + (string)G_NONE + ","; // her correction; stargate icon
-    DEED_CSV += "Primtionary|" + (string)T_PROP + "|100|" + (string)G_LBLUE + ",";
-    DEED_CSV += "Chance|" + (string)T_CHANCE + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Perry Playground|" + (string)T_PROP + "|100|" + (string)G_LBLUE + ",";
-    DEED_CSV += "Zendo Board|" + (string)T_PROP + "|120|" + (string)G_LBLUE + ",";
-    DEED_CSV += "Just Visiting|" + (string)T_JAIL + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Perry Arcade|" + (string)T_PROP + "|160|" + (string)G_PINK + ","; // VERIFY order of pinks 11/13/14
-    DEED_CSV += "Electric Stabilizer|" + (string)T_UTIL + "|200|" + (string)G_NONE + ","; // VERIFY name ('Electrical Field Stabilizer'?) + price (read 200, classic 150)
-    DEED_CSV += "Clara Public Cabins|" + (string)T_PROP + "|140|" + (string)G_PINK + ","; // VERIFY order of pinks 11/13/14
-    DEED_CSV += "Forgotten Shack|" + (string)T_PROP + "|140|" + (string)G_PINK + ","; // VERIFY order of pinks 11/13/14
-    DEED_CSV += "Linden Bell|" + (string)T_RAIL + "|150|" + (string)G_NONE + ","; // station, bell icon; VERIFY price (read 150 three times, other stations 200)
-    DEED_CSV += "Amphitheatre|" + (string)T_PROP + "|180|" + (string)G_ORANGE + ",";
-    DEED_CSV += "Community Chest|" + (string)T_CHEST + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Luskwood General Store|" + (string)T_PROP + "|180|" + (string)G_ORANGE + ",";
-    DEED_CSV += "Eltee Head Pub|" + (string)T_PROP + "|200|" + (string)G_ORANGE + ",";
-    DEED_CSV += "Free Camping|" + (string)T_PARK + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Trotsdale Square|" + (string)T_PROP + "|220|" + (string)G_RED + ",";
-    DEED_CSV += "Chance|" + (string)T_CHANCE + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Olive Cabin|" + (string)T_PROP + "|220|" + (string)G_RED + ",";
-    DEED_CSV += "H-Bomb Lounge|" + (string)T_PROP + "|240|" + (string)G_RED + ",";
-    DEED_CSV += "Teleport Stones|" + (string)T_RAIL + "|200|" + (string)G_NONE + ","; // transit/station space; VERIFY price+type (one read said L$300 property)
-    DEED_CSV += "Lusk Estates|" + (string)T_PROP + "|260|" + (string)G_YELLOW + ",";
-    DEED_CSV += "Squeegee Park|" + (string)T_PROP + "|260|" + (string)G_YELLOW + ",";
-    DEED_CSV += "Lighthouse Service|" + (string)T_UTIL + "|150|" + (string)G_NONE + ","; // utility (Water Works analog), lighthouse icon
-    DEED_CSV += "Retro Skunk Cafe|" + (string)T_PROP + "|280|" + (string)G_YELLOW + ",";
-    DEED_CSV += "Go To Cornfield|" + (string)T_GOTOJAIL + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Tehama Sands|" + (string)T_PROP + "|300|" + (string)G_GREEN + ",";
-    DEED_CSV += "Freelon Wilds|" + (string)T_PROP + "|300|" + (string)G_GREEN + ",";
-    DEED_CSV += "Community Chest|" + (string)T_CHEST + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "Tehama Estates|" + (string)T_PROP + "|320|" + (string)G_GREEN + ",";
-    DEED_CSV += "Aerodrome|" + (string)T_RAIL + "|200|" + (string)G_NONE + ","; // station
-    DEED_CSV += "Chance|" + (string)T_CHANCE + "|0|" + (string)G_NONE + ",";
-    DEED_CSV += "The Old Lab|" + (string)T_PROP + "|350|" + (string)G_DBLUE + ",";
-    DEED_CSV += "Pay Resident|" + (string)T_TAX + "|150|" + (string)G_NONE + ","; // VERIFY amount (read L$150)
-    DEED_CSV += "Tree Platform|" + (string)T_PROP + "|400|" + (string)G_DBLUE;
-    CHANCE_CSV = "Pay your tier early. Pay L$150|pay150,";
-    CHANCE_CSV += "You found a lucky prim. Collect L$50|get50,";
-    CHANCE_CSV += "Teleport error: proceed to Just Visiting|goto20,";
-    CHANCE_CSV += "Region restart rolled you back 3 spaces|back3,";
-    CHANCE_CSV += "The Cornfield guards arrest you. Go directly|jail,";
-    CHANCE_CSV += "Catch the next pod: nearest station|nextrail,";
-    CHANCE_CSV += "Your item sold on the marketplace. Collect L$100|get100,";
-    CHANCE_CSV += "Sim rollback refund. Collect L$20|get20,";
-    CHANCE_CSV += "Premium account bonus. Collect L$150|get150,";
-    CHANCE_CSV += "Griefing fine. Pay L$50|pay50";
-    CHEST_CSV = "Group gift split. Collect L$50|get50,";
-    CHEST_CSV += "Tier refund. Collect L$100|get100,";
-    CHEST_CSV += "Pay the region cleanup fee. Pay L$100|pay100,";
-    CHEST_CSV += "You won a photo contest. Collect L$120|get120,";
-    CHEST_CSV += "Deadhead teleports cost you. Pay L$50|pay50,";
-    CHEST_CSV += "Linden Bell dividend. Collect L$25|get25,";
-    CHEST_CSV += "Your rental box paid out. Collect L$75|get75,";
-    CHEST_CSV += "You mowed the community field. Collect L$30|get30";
-}
-
 // ---------- runtime state ----------------------------------------------------
-list   gSpaces;        // strided x4: name, type, price, group
 list   gPlayers;       // strided x6: key, name, money, space, jailLeft, alive(1/0)
 list   gTokens;        // pebble key per seat (0-3), bound in object_rez
 integer gCur = 0;      // row index of current player
@@ -202,58 +117,10 @@ integer gTempStamp = 0;  // unix time of the last temp rebuild
 list gSeatColors = [<1.0, 0.25, 0.25>, <0.25, 0.5, 1.0>,
                     <0.3, 0.9, 0.45>, <0.95, 0.8, 0.25>];
 integer gDoublesCount = 0;
-
-// Space centers captured 2026-12-10 with the probe script (40 owner
-// touches on the live 0.6x0.6 board), then scaled x,y by 5/3 when the
-// board prim was resized to 1x1x0.01 (a prim resize moves surface
-// points proportionally, so the capture scales exactly). z=0.005 is
-// still the top surface (0.01/2). Used when linkset data "coords" is
-// empty (owner recalibration via channel 1 still overrides this
-// table; run it once if anything sits a hair off). This literal IS the
-// live coordinate store: loadCoords() overwrites it in place when
-// calibrated linkset data exists, so no second copy is ever held.
-list gCoord = [
-        <0.41010,-0.40795,0.00500>,
-        <0.30917,-0.42068,0.00500>,
-        <0.23262,-0.41970,0.00500>,
-        <0.15457,-0.42383,0.00500>,
-        <0.07660,-0.41357,0.00500>,
-        <-0.00158,-0.41685,0.00500>,
-        <-0.07722,-0.41918,0.00500>,
-        <-0.15488,-0.41738,0.00500>,
-        <-0.23488,-0.41905,0.00500>,
-        <-0.30480,-0.41862,0.00500>,
-        <-0.40028,-0.40135,0.00500>,
-        <-0.40743,-0.30815,0.00500>,
-        <-0.40970,-0.23107,0.00500>,
-        <-0.41812,-0.15353,0.00500>,
-        <-0.42015,-0.07848,0.00500>,
-        <-0.41802,0.00010,0.00500>,
-        <-0.41767,0.07937,0.00500>,
-        <-0.41405,0.15317,0.00500>,
-        <-0.42005,0.23035,0.00500>,
-        <-0.41982,0.30810,0.00500>,
-        <-0.41018,0.40833,0.00500>,
-        <-0.31283,0.41165,0.00500>,
-        <-0.23425,0.41482,0.00500>,
-        <-0.15368,0.42018,0.00500>,
-        <-0.08075,0.42058,0.00500>,
-        <0.00067,0.42038,0.00500>,
-        <0.07558,0.42265,0.00500>,
-        <0.15402,0.42262,0.00500>,
-        <0.23328,0.41895,0.00500>,
-        <0.31295,0.42063,0.00500>,
-        <0.40927,0.40830,0.00500>,
-        <0.42127,0.31162,0.00500>,
-        <0.42033,0.23463,0.00500>,
-        <0.41598,0.15600,0.00500>,
-        <0.42035,0.07995,0.00500>,
-        <0.41623,-0.00325,0.00500>,
-        <0.41815,-0.07775,0.00500>,
-        <0.42243,-0.15437,0.00500>,
-        <0.41822,-0.23160,0.00500>,
-        <0.42145,-0.30545,0.00500>
-];
+// 40 root-relative space centers. The baked capture literal moved into
+// the "Board Data" script (it seeds linkset data "coords" only when the
+// key is empty); a live calibration always wins over the fallback.
+list   gCoord;
 integer gCalibrating = FALSE; integer gCalIdx = 0;
 
 // pending-action pump: breaks the landOn <-> drawCard <-> applyCard cycle
@@ -361,7 +228,12 @@ integer slotOnSpace(integer space, key pid) {
 
 loadCoords() {
     string s = llLinksetDataRead("coords");
-    if (s == "") return;   // keep the baked table below
+    if (s == "") {
+        llOwnerSay("WARNING: no coordinates. Add the \"Board Data\" " +
+                   "script to this prim, or owner-menu Calibrate for a " +
+                   "fresh capture. Tokens will sit at the board center.");
+        return;
+    }
     gCoord = [];
     list rows = llParseString2List(s, [";"], []);
     integer i;
@@ -383,20 +255,34 @@ integer ownerOf(integer space) {
         if (llList2Integer(gOwnership, i) == space) return llList2Integer(gOwnership, i+1);
     return -1;
 }
+// ---------- deed table readers (data lives in linkset data) -----------------
+// The "Board Data" script seeds deed0..deed39 as "name|type|price|group".
+// Reading one row on demand keeps the 64 KB script budget free of a
+// 160-element parsed table (in Mono every list string costs 18 bytes
+// plus 2 per character, so the old flat table was ~7 KB of heap).
+string deedRow(integer space) {
+    return llLinksetDataRead("deed" + (string)space);
+}
+string deedName(integer space) {
+    return llList2String(llParseString2List(deedRow(space), ["|"], []), 0);
+}
+integer deedInt(integer space, integer field) {
+    // field 1 = type, 2 = price, 3 = group
+    return llList2Integer(llParseString2List(deedRow(space), ["|"], []), field);
+}
 integer playerOwnsInGroup(integer pRow, integer group) {
     integer n = 0; integer i;
-    for (i = 0; i < llGetListLength(gSpaces); i += 4) {
-        if (llList2Integer(gSpaces, i+1) == T_PROP &&
-            llList2Integer(gSpaces, i+3) == group &&
-            ownerOf(i/4) == pRow) n++;
+    for (i = 0; i < 40; i++) {
+        if (deedInt(i, 1) == T_PROP &&
+            deedInt(i, 3) == group &&
+            ownerOf(i) == pRow) n++;
     }
     return n;
 }
 integer groupSize(integer group) {
     integer n = 0; integer i;
-    for (i = 0; i < llGetListLength(gSpaces); i += 4)
-        if (llList2Integer(gSpaces, i+1) == T_PROP &&
-            llList2Integer(gSpaces, i+3) == group) n++;
+    for (i = 0; i < 40; i++)
+        if (deedInt(i, 1) == T_PROP && deedInt(i, 3) == group) n++;
     return n;
 }
 integer housesOn(integer space) {
@@ -418,14 +304,14 @@ setHouses(integer space, integer n) {
 }
 integer railsOwned(integer pRow) {
     integer n = 0; integer i;
-    for (i = 0; i < llGetListLength(gSpaces); i += 4)
-        if (llList2Integer(gSpaces, i+1) == T_RAIL && ownerOf(i/4) == pRow) n++;
+    for (i = 0; i < 40; i++)
+        if (deedInt(i, 1) == T_RAIL && ownerOf(i) == pRow) n++;
     return n;
 }
 integer utilsOwned(integer pRow) {
     integer n = 0; integer i;
-    for (i = 0; i < llGetListLength(gSpaces); i += 4)
-        if (llList2Integer(gSpaces, i+1) == T_UTIL && ownerOf(i/4) == pRow) n++;
+    for (i = 0; i < 40; i++)
+        if (deedInt(i, 1) == T_UTIL && ownerOf(i) == pRow) n++;
     return n;
 }
 
@@ -549,10 +435,9 @@ earn(integer pRow, integer amt) {
 integer rentFor(integer space, integer roll) {
     integer pRow = ownerOf(space);
     if (pRow < 0) return 0;
-    integer i = space * 4;
-    integer type = llList2Integer(gSpaces, i+1);
-    integer price = llList2Integer(gSpaces, i+2);
-    integer group = llList2Integer(gSpaces, i+3);
+    integer type = deedInt(space, 1);
+    integer price = deedInt(space, 2);
+    integer group = deedInt(space, 3);
     if (type == T_RAIL) {
         integer n = railsOwned(pRow);
         integer r = 25;
@@ -603,8 +488,8 @@ string deckNameOf(integer d) {
     return "Community Chest";
 }
 string deckCsvOf(integer d) {
-    if (d == PEND_CHANCE) return CHANCE_CSV;
-    return CHEST_CSV;
+    if (d == PEND_CHANCE) return llLinksetDataRead("chance");
+    return llLinksetDataRead("chest");
 }
 
 // ---------- game flow -------------------------------------------------------
@@ -710,7 +595,7 @@ applyCard(integer pRow, string eff) {
         integer k;
         for (k = 1; k <= 40; k++) {
             integer cand = (sp + k) % 40;
-            if (llList2Integer(gSpaces, cand*4+1) == T_RAIL) {
+            if (deedInt(cand, 1) == T_RAIL) {
                 gPlayers = llListReplaceList(gPlayers, [cand], pRow+3, pRow+3);
                 moveToken(pid, cand);
                 saveState();
@@ -726,10 +611,9 @@ applyCard(integer pRow, string eff) {
 landOn(integer pRow, integer space, integer roll) {
     key pid = llList2Key(gPlayers, pRow);
     string nm = llList2String(gPlayers, pRow+1);
-    integer i = space * 4;
-    string nmS = llList2String(gSpaces, i);
-    integer type = llList2Integer(gSpaces, i+1);
-    integer price = llList2Integer(gSpaces, i+2);
+    string nmS = deedName(space);
+    integer type = deedInt(space, 1);
+    integer price = deedInt(space, 2);
     whisper(nm + " lands on " + nmS + ".");
     if (type == T_CHANCE) {
         gCardWait = PEND_CHANCE; gCardRow = pRow;
@@ -846,10 +730,10 @@ buildMenu(integer pRow) {
     list opts = [];
     integer i;
     for (i = 0; i < 40; i++) {
-        if (ownerOf(i) == pRow && llList2Integer(gSpaces, i*4+1) == T_PROP) {
-            integer grp = llList2Integer(gSpaces, i*4+3);
+        if (ownerOf(i) == pRow && deedInt(i, 1) == T_PROP) {
+            integer grp = deedInt(i, 3);
             if (playerOwnsInGroup(pRow, grp) == groupSize(grp) && housesOn(i) < 5)
-                opts += [llList2String(gSpaces, i*4)];
+                opts += [deedName(i)];
         }
     }
     if (llGetListLength(opts) == 0) {
@@ -865,14 +749,14 @@ buildMenu(integer pRow) {
 buildHouse(integer pRow, integer space) {
     key pid = llList2Key(gPlayers, pRow);
     integer h = housesOn(space);
-    integer cost = llList2Integer(gSpaces, space*4+2) / 2; // PLACEHOLDER house cost
+    integer cost = deedInt(space, 2) / 2; // PLACEHOLDER house cost
     if (h >= 5) { tell(pid, "That space already has a hotel."); return; }
-    integer grp = llList2Integer(gSpaces, space*4+3);
+    integer grp = deedInt(space, 3);
     integer i;
     for (i = 0; i < 40; i++) {
-        if (i != space && llList2Integer(gSpaces, i*4+3) == grp &&
+        if (i != space && deedInt(i, 3) == grp &&
             ownerOf(i) == pRow && housesOn(i) < h) {
-            tell(pid, "Build evenly: " + llList2String(gSpaces, i*4) +
+            tell(pid, "Build evenly: " + deedName(i) +
                  " has fewer houses.");
             return;
         }
@@ -880,7 +764,7 @@ buildHouse(integer pRow, integer space) {
     if (!spend(pRow, cost)) { tell(pid, "Not enough money."); return; }
     setHouses(space, h + 1);
     whisper(llList2String(gPlayers, pRow+1) + " builds on " +
-            llList2String(gSpaces, space*4) + " for L$" + (string)cost + ".");
+            deedName(space) + " for L$" + (string)cost + ".");
     rezMarkers();
     saveState();
 }
@@ -917,7 +801,7 @@ saveCalPoint(vector point) {
     if (gCalIdx > 0) s += ";";
     s += (string)off;
     llLinksetDataWrite("coords", s);
-    llOwnerSay("Calibrated " + llList2String(gSpaces, gCalIdx*4) +
+    llOwnerSay("Calibrated " + deedName(gCalIdx) +
                " (" + (string)(gCalIdx+1) + "/40).");
     gCalIdx++;
     if (gCalIdx >= 40) {
@@ -950,64 +834,66 @@ ownerDump() {
                "Free memory: " + (string)llGetFreeMemory() + " bytes.");
 }
 
+// ---------- boot (waits for the Board Data script's tables) ------------------
+// The tables live in linkset data, seeded by the "Board Data" script.
+// This runs once they are present; state_entry and timer() just poll.
+integer gBooted = FALSE;
+tryBoot() {
+    if (gBooted) return;
+    gBooted = TRUE;
+    // dialog channel from the object key; masked to stay negative and
+    // nonzero (a raw 0x8-prefixed hex value can overflow to positive)
+    integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
+    gDialogCh = -(h % 1000000000) - 1;
+    findDecks();
+    loadCoords();
+    loadState();
+    gTempStamp = llGetUnixTime();
+    // the game rezzes these from inventory; warn early if missing
+    if (llGetInventoryType("Die") != INVENTORY_OBJECT)
+        llOwnerSay("WARNING: inventory object \"Die\" (die script " +
+                   "inside) is missing; dice will not appear.");
+    if (llGetInventoryType("Player Pebble") != INVENTORY_OBJECT)
+        llOwnerSay("WARNING: inventory object \"Player Pebble\" " +
+                   "(token script inside) is missing; player pieces " +
+                   "will not appear.");
+    if (llGetInventoryType("Marker") != INVENTORY_OBJECT)
+        llOwnerSay("WARNING: inventory object \"Marker\" (marker " +
+                   "script inside) is missing; builds will not " +
+                   "render.");
+    gListener = llListen(gDialogCh, "", NULL_KEY, "");
+    llListenControl(gListener, FALSE);
+    llListen(gAdminCh, "", llGetOwner(), "");
+    // resume a persisted game: re-rez temps for every living player
+    if (gInGame) {
+        integer i;
+        whisper("Resuming game in progress.");
+        rezMarkers();
+        for (i = 0; i < llGetListLength(gPlayers); i += 6)
+            if (llList2Integer(gPlayers, i+5) != 0) rezPebble(i);
+        reDice();
+        gTempStamp = llGetUnixTime();
+        beginTurn();
+    }
+    // the boot poll timer stops here; the game re-arms it when needed
+    if (!gInGame) llSetTimerEvent(0.0);
+    whisper("Luskwood Board ready. Touch to join. Owner: channel 1, " +
+            "say 'menu' for the owner menu.");
+    llOwnerSay("MEM ready " + (string)llGetFreeMemory());
+}
+
 // ---------- default ---------------------------------------------------------
 default {
     state_entry() {
-        // memory checkpoints: the 2026-12-10 Stack-Heap Collision has to
-        // be located before the budget can be fixed. MEM boot prints
-        // before any table is built (baseline = bytecode + globals);
-        // MEM tables prints after the deed parse + CSV clear.
+        // free-memory checkpoint right at the start: this number is the
+        // compiled script's budget after globals, before any work
         llOwnerSay("MEM boot " + (string)llGetFreeMemory());
-        buildTables();
-        // rows are name|type|price|group, comma between rows: split on
-        // BOTH delimiters so gSpaces becomes the flat 160-entry x4 stride
-        // the rest of the script indexes into
-        gSpaces = llParseString2List(DEED_CSV, ["|", ","], []);
-        if (llGetListLength(gSpaces) != 160)
-            llOwnerSay("DEED TABLE ERROR: expected 40 rows, got " +
-                       (string)(llGetListLength(gSpaces)/4) + ". Fix the CSV.");
-        // the table now lives in gSpaces; drop the raw string so the Mono
-        // garbage collector reclaims ~1.6 KB. (The decks stay: drawCard
-        // rereads them on every draw.)
-        DEED_CSV = "";
-        llOwnerSay("MEM tables " + (string)llGetFreeMemory());
-        // dialog channel from the object key; masked to stay negative and
-        // nonzero (a raw 0x8-prefixed hex value can overflow to positive)
-        integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
-        gDialogCh = -(h % 1000000000) - 1;
-        findDecks();
-        loadCoords();
-        loadState();
-        gTempStamp = llGetUnixTime();
-        // the game rezzes these from inventory; warn early if missing
-        if (llGetInventoryType("Die") != INVENTORY_OBJECT)
-            llOwnerSay("WARNING: inventory object \"Die\" (die script " +
-                       "inside) is missing; dice will not appear.");
-        if (llGetInventoryType("Player Pebble") != INVENTORY_OBJECT)
-            llOwnerSay("WARNING: inventory object \"Player Pebble\" " +
-                       "(token script inside) is missing; player pieces " +
-                       "will not appear.");
-        if (llGetInventoryType("Marker") != INVENTORY_OBJECT)
-            llOwnerSay("WARNING: inventory object \"Marker\" (marker " +
-                       "script inside) is missing; builds will not " +
-                       "render.");
-        gListener = llListen(gDialogCh, "", NULL_KEY, "");
-        llListenControl(gListener, FALSE);
-        llListen(gAdminCh, "", llGetOwner(), "");
-        // resume a persisted game: re-rez temps for every living player
-        if (gInGame) {
-            integer i;
-            whisper("Resuming game in progress.");
-            rezMarkers();
-            for (i = 0; i < llGetListLength(gPlayers); i += 6)
-                if (llList2Integer(gPlayers, i+5) != 0) rezPebble(i);
-            reDice();
-            gTempStamp = llGetUnixTime();
-            beginTurn();
+        if (deedRow(39) != "") tryBoot();
+        else {
+            llOwnerSay("Waiting for the \"Board Data\" script to seed " +
+                       "the tables...");
+            llSetTimerEvent(0.5);
         }
-        whisper("Luskwood Board ready. Touch to join. Owner: channel 1, " +
-                "say 'menu' for the owner menu.");
-        llOwnerSay("MEM ready " + (string)llGetFreeMemory());
     }
     on_rez(integer p) { llResetScript(); }
     changed(integer c) {
@@ -1090,11 +976,11 @@ default {
         if (gDialogCtx == "buy") {
             if (msg == "Buy") {
                 integer space = llList2Integer(gPlayers, pRow+3);
-                integer price = llList2Integer(gSpaces, space*4+2);
+                integer price = deedInt(space, 2);
                 if (spend(pRow, price)) {
                     gOwnership += [space, pRow];
                     whisper(llList2String(gPlayers, pRow+1) + " buys " +
-                             llList2String(gSpaces, space*4) + "!");
+                             deedName(space) + "!");
                     saveState(); endTurn();
                 } else { tell(id, "You cannot afford it."); endTurn(); }
             } else endTurn();
@@ -1130,7 +1016,7 @@ default {
         } else if (gDialogCtx == "build") {
             integer i;
             for (i = 0; i < 40; i++) {
-                if (llList2String(gSpaces, i*4) == msg) { buildHouse(pRow, i); i = 40; }
+                if (deedName(i) == msg) { buildHouse(pRow, i); i = 40; }
             }
             mainMenu(pRow);
         }
@@ -1193,6 +1079,11 @@ default {
         }
     }
     timer() {
+        // boot poll: waiting for the Board Data script's tables
+        if (!gBooted) {
+            if (deedRow(39) != "") tryBoot();
+            return;
+        }
         // temp objects only live ~60s; rebuild them from state on a cycle
         if (gInGame && llGetUnixTime() - gTempStamp >= TEMP_REFRESH_S)
             refreshTemps();
@@ -1206,8 +1097,10 @@ default {
             // keep the 1s heartbeat while the game is running
             if (gInGame) llSetTimerEvent(1.0);
             if (pend == PEND_LAND) landOn(row, space, 0);
-            else if (pend == PEND_CHANCE) drawCard(row, CHANCE_CSV, "Chance");
-            else if (pend == PEND_CHEST) drawCard(row, CHEST_CSV, "Community Chest");
+            else if (pend == PEND_CHANCE)
+                drawCard(row, deckCsvOf(PEND_CHANCE), "Chance");
+            else if (pend == PEND_CHEST)
+                drawCard(row, deckCsvOf(PEND_CHEST), "Community Chest");
             return;
         }
         if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0) {

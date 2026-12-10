@@ -6,7 +6,7 @@ Everything needed to understand, rebuild and extend the board. The README covers
 
 The board is a 3-prim linkset:
 
-- Root prim: the board slab (1 x 1 x 0.01 m), carries the "Board Code" engine script and all inventory.
+- Root prim: the board slab (1 x 1 x 0.01 m), carries two scripts: "Board Code" (the engine) and "Board Data" (the table seeder), plus all inventory.
 - "Chance Cards" prim: standing card stack on the board. Name must contain "Chance" (case-insensitive).
 - "Community Chest Cards" prim: same, name must contain "Chest".
 
@@ -18,15 +18,24 @@ Three objects live in the root inventory (names exact): "Die", "Player Pebble", 
 
 On state_entry (fresh compile, script reset, or rez):
 
-1. Print MEM boot (free memory baseline, see Memory model).
-2. buildTables() fills DEED_CSV, CHANCE_CSV, CHEST_CSV as one small statement per row (LSL cannot chain one giant concatenation).
-3. gSpaces = the deed CSV parsed flat, 160 entries, stride x4: name, type, price, group. A length check warns if the row count is not 40. DEED_CSV is then freed.
-4. Dialog channel derived from the object key (masked negative, nonzero). Admin channel is fixed at 1.
-5. findDecks() locates the two deck prims by name substring; re-runs on CHANGED_LINK.
-6. loadCoords() fills the 40-space coordinate table: calibrated linkset data if present, otherwise the baked capture literal (which is the live store, overwritten in place).
-7. loadState() restores a persisted game from linkset data.
-8. Inventory warnings if Die / Player Pebble / Marker are missing.
-9. Listens open; a game in progress resumes (temps re-rezzed, turn restarted); ready whisper; MEM ready printed.
+1. Print MEM boot: the free-memory baseline, the compiled script's budget before any work.
+2. If the linkset data key deed39 exists, boot immediately; otherwise print "Waiting for the Board Data script" and poll every 0.5 s (the timer handler retries and boots when the tables appear).
+3. tryBoot(): dialog channel derived from the object key (masked negative, nonzero), findDecks() locates the two deck prims by name substring (re-runs on CHANGED_LINK), loadCoords() fills the 40-space coordinate table from linkset data "coords" (a live calibration) with the seeded capture as fallback, loadState() restores a persisted game, inventory warnings fire if Die / Player Pebble / Marker are missing, listens open, a game in progress resumes (temps re-rezzed, turn restarted), the ready whisper prints, MEM ready prints.
+
+## The two-script data architecture (v0.4.0)
+
+The v0.3.x engine died at startup with Stack-Heap Collision: every LSL script gets 64 KB total for bytecode, stack and heap, and the engine had to hold the game logic AND the tables. Two costs made the tables impossible to keep:
+
+- Mono lists charge 18 bytes plus 2 per character for each string element, so the parsed flat 160-entry deed table was roughly 7 KB of heap.
+- All table literals live in the compiled bytecode forever, whether or not they are freed from the heap at runtime.
+
+The fix moves the tables into linkset data, the region-side key/value store (128 KiB per linkset) that does not count against any script's memory. The "Board Data" script owns the tables and writes them at every boot (idempotent):
+
+- deed0 through deed39: one key per space, value "Name|type|price|group"
+- chance / chest: each deck as a CSV of "text|effect" cards
+- coords: the 40-vector capture blob, written ONLY when the key is empty, so a live calibration is never clobbered
+
+The engine reads rows on demand through three helpers (deedRow, deedName, deedInt) with llLinksetDataRead, which is synchronous: no request/response protocol, no races. A parse of one row is a tiny transient allocation. The engine keeps zero table literals in its bytecode and zero parsed tables in its heap. Updates to the deed table or decks are edits to the small data script, not the engine.
 
 ## Turn flow
 
@@ -42,7 +51,7 @@ LSL has no forward references, so the circular chain (landOn to drawCard to appl
 
 ## Cards
 
-Decks are CSV strings, one card per entry, format: text|effect. Effects are three-letter verbs plus argument: pay150, get50, got20 (goto space), jail, bac3 (back 3), nex (nearest station).
+Decks live in linkset data as CSV strings, one card per entry, format: text|effect. Effects are three-letter verbs plus argument: pay150, get50, got20 (goto space), jail, bac3 (back 3), nex (nearest station).
 
 Chance: pay tier 150, lucky prim 50, goto Just Visiting, back 3, Cornfield, nearest station, marketplace sale 100, rollback refund 20, premium bonus 150, griefing fine 50.
 
@@ -77,9 +86,11 @@ Linkset data (region-side, survives reset and restart):
 - cur: current player row, ingame: flag
 - own: space,playerRow pairs; houses: space,count pairs
 - coords: 40 calibrated space centers
-- Calibration: the owner menu Calibrate (or the text command) records 40 root-relative offsets from owner touches on the board face; they override the baked capture. The probe dev tool can do the same capture.
+- deed0..deed39, chance, chest: the game tables (owned by the Board Data script)
 
-Owner menu (say "menu" on channel 1): Free Memory, Dump State (players, money, turn, ownership, coords, free memory), Dice Test, Calibrate, End Game, Reset (wipes game linkset data and resets the script).
+Calibration: the owner menu Calibrate (or the text command) records 40 root-relative offsets from owner touches on the board face; they override the seeded capture. The probe dev tool can do the same capture.
+
+Owner menu (say "menu" on channel 1): Free Memory, Dump State (players, money, turn, ownership, coords, free memory), Dice Test, Calibrate, End Game, Reset (wipes the game keys only; the table keys stay).
 
 ## The deed table (40 spaces)
 
@@ -130,17 +141,19 @@ Cells marked ? are still awaiting an in-world eye-check on the board art: the pi
 
 ## Memory model and current state
 
-- Every LSL script gets 64 KB total for bytecode, stack and heap. The engine v0.3.1 compiled but died at startup with Stack-Heap Collision, so the script is over or near the budget.
-- v0.3.2 prints three free-memory checkpoints: MEM boot (bytecode + globals only, before any table is built), MEM tables (after the deed parse and CSV free), MEM ready (end of startup). Those numbers decide the fix: healthy numbers mean the collision was elsewhere (Mono reset garbage or a game-time path), tight numbers mean the engine must shrink or split.
-- Linkset data is region-side storage, up to 128 KiB per linkset, and does not count against any script's memory. It is the designated home for growing data (rent ladders, bigger decks, per-space config) so the script budget only pays for code and small working strings. The mobile workflow cannot create notecards inside prim contents, so one-time data seeding is done by a small temporary seed script instead.
-- Fallback if code size is the problem: split engine and UI into two scripts in the root prim (each gets its own 64 KB) talking over llMessageLinked.
+- Every LSL script gets 64 KB total for bytecode, stack and heap. Mono list strings cost 18 bytes plus 2 per character (per the LSL Script Memory wiki page), integer/float elements 16, vectors 24, keys 102.
+- v0.3.1 and v0.3.2 both died at startup with Stack-Heap Collision: the engine over budget with tables compiled in and parsed at boot.
+- v0.4.0 moved the tables to linkset data (region-side, 128 KiB per linkset, no script memory cost) seeded by the Board Data script. The engine now compiles with no table literals and boots with only working data in heap.
+- Checkpoints: MEM boot prints in state_entry before anything else; MEM ready prints at the end of tryBoot. Read both after the first successful boot; the owner menu Free Memory button tracks it afterwards.
+- Linkset data reads are synchronous (llLinksetDataRead) and fast (reported thousands per second), so on-demand row reads have no protocol cost. The mobile workflow cannot create notecards inside prim contents, which is why the seed is a script and not a notecard.
+- If the engine ever outgrows 64 KB again, the remaining lever is splitting the engine and the UI into two scripts (each gets its own 64 KB) over llMessageLinked.
 
 ## LSL constraints honored (all field-verified in this project)
 
 1. No comma-separated multi-variable declarations.
 2. No forward references: helpers defined before use; circular call chains go through the timer pump.
 3. Code after llResetScript() never runs; temp-rez objects initialize in on_rez directly.
-4. Global initializers are single literals (or lists of literals); no operators, casts or calls at global scope. Tables are built at runtime in buildTables().
+4. Global initializers are single literals (or lists of literals); no operators, casts or calls at global scope. The data script builds its CSVs at runtime inside seed().
 5. Typeless functions are void: bare return; is legal, returning a value needs a declared type.
 6. LSL has no llGetSign and no llGetListInteger (it is llList2Integer). Absolute values: llAbs, llFabs.
 7. "state" is a reserved word; event names (money, timer, listen, touch, sensor, control, changed, ...) are reserved keywords and cannot be used as identifiers. The money local became cash.
@@ -155,6 +168,7 @@ Cells marked ? are still awaiting an in-world eye-check on the board art: the pi
 
 ## Version history
 
+- v0.4.0: the tables moved to linkset data; new "Board Data" seed script; deed readers (deedRow/deedName/deedInt); boot waits for the seed; coordinate literal removed from the engine (the data script seeds the capture into "coords" only when empty); MEM checkpoints kept (boot + ready).
 - v0.3.2: free-memory checkpoints; coordinate store merged into one list (no duplicate copy at startup).
 - v0.3.1: first full compile after fixing three real compile errors (implicit string concatenation, oversized expression, pipe/comma parse mismatch) and the reserved event name money.
 - v0.3: deck-prim card buttons with timeout auto-draw; temp-rez architecture for dice, pebbles and markers; per-row table building; owner menu; board resized to 1 x 1 with scaled coordinates.
@@ -162,9 +176,9 @@ Cells marked ? are still awaiting an in-world eye-check on the board art: the pi
 
 ## Roadmap
 
-1. MEM boot / MEM tables / MEM ready numbers from the first successful run, then the memory decision (data move to linkset data, or engine/UI split).
+1. First successful boot: read MEM boot / MEM ready, confirm the budget is healthy.
 2. The five VERIFY cells in the deed table (board art eye-check).
-3. Real rent ladders to replace price/10 and price/2 placeholders.
+3. Real rent ladders to replace price/10 and price/2 placeholders (they become linkset data keys, not engine code).
 4. Token floating-text money display (TEXT| protocol).
 5. Spectator read-only menu.
 
