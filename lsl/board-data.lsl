@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.4
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.5
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -19,6 +19,8 @@
 //   - lines starting with # and blank lines are ignored
 //   - t|Game title                shown in menus and the ready whisper;
 //                                  falls back to the board prim name
+//   - j|Jail place name           used in jail narration and the jail
+//                                  window; falls back to the word "jail"
 //   - d|Name|type|price|group     one deed, 40 lines in board order 0..39
 //   - f|Card text|effect         one Fate card (no "|" in the text)
 //   - u|Card text|effect         one Community Fund card
@@ -151,7 +153,9 @@ showWin(key id, string text, list btns) {
 mainWin(key id, integer money, integer jail) {
     if (jail > 0) {
         gCtx = "jail";
-        showWin(id, "In the Cornfield (" + (string)jail +
+        string jn = llLinksetDataRead("jail");
+        if (jn == "") jn = "jail";
+        showWin(id, "In " + jn + " (" + (string)jail +
                     " turns left).",
                 ["Pay L$50", "Roll for doubles"]);
         return;
@@ -334,6 +338,8 @@ ncLine(string line) {
     string kind = llList2String(p, 0);
     if (kind == "t" && llGetListLength(p) >= 2) {
         llLinksetDataWrite("title", llList2String(p, 1));
+    } else if (kind == "j" && llGetListLength(p) >= 2) {
+        llLinksetDataWrite("jail", llList2String(p, 1));
     } else if (kind == "d" && llGetListLength(p) >= 5) {
         gDeedBuf += [llDumpList2String(llList2List(p, 1, -1), "|")];
     } else if (kind == "f" && llGetListLength(p) >= 3) {

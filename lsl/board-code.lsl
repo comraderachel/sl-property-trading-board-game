@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.5.1
+// LUSKWOOD BOARD - GAME ENGINE  v0.5.2
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -294,6 +294,13 @@ string boardTitle() {
     if (t == "") t = llGetObjectName();
     return t;
 }
+// the jail place name used in narration: the "jail" linkset key
+// (seeded from the notecard) or the generic word if it is missing
+string jailName() {
+    string j = llLinksetDataRead("jail");
+    if (j == "") j = "jail";
+    return j;
+}
 
 // num 7403 = engine to UI, num 7404 = UI to engine.
 sendU(string cmd) {
@@ -432,7 +439,7 @@ beginTurn() {
     integer jailLeft = llList2Integer(gPlayers, pRow+4);
     whisper(llList2String(gPlayers, pRow+1) + "'s turn.");
     if (jailLeft > 0)
-        tell(pid, "You are in the Cornfield for " + (string)jailLeft +
+        tell(pid, "You are in " + jailName() + " for " + (string)jailLeft +
              " more turn(s). Touch the board for your options.");
     else
         tell(pid, "Your turn. Touch the board and choose Roll.");
@@ -515,7 +522,7 @@ applyCard(integer pRow, string eff) {
     } else if (verb == "jai") {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
         moveTokenCmd(pRow, 10);
-        whisper("Sent to the Cornfield!");
+        whisper("Sent to " + jailName() + "!");
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
         if (sp < 0) sp += 40;
@@ -567,7 +574,7 @@ landOn(integer pRow, integer space, integer roll) {
     if (type == T_GOTOJAIL) {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
         moveTokenCmd(pRow, 10);
-        whisper("Go directly to the Cornfield!");
+        whisper("Go directly to " + jailName() + "!");
         saveState(); endTurn(); return;
     }
     if (type == T_PARK || type == T_GO || type == T_JAIL) { saveState(); endTurn(); return; }
@@ -617,7 +624,7 @@ doRoll(integer pRow) {
     if (d1 == d2) {
         gDoublesCount++;
         if (gDoublesCount >= 3) {
-            whisper("Three doubles in a row, straight to the Cornfield!");
+            whisper("Three doubles in a row, straight to " + jailName() + "!");
             gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
             moveTokenCmd(pRow, 10);
             gDoublesCount = 0;
@@ -775,7 +782,7 @@ uEvent(key id, string sem, string arg) {
         if (spend(pRow, JAIL_FINE)) {
             gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
             whisper(llList2String(gPlayers, pRow+1) +
-                    " pays L$50 and leaves the Cornfield.");
+                    " pays L$50 and leaves " + jailName() + ".");
             saveState(); doRoll(pRow);
         } else tell(id, "Not enough money.");
     }
