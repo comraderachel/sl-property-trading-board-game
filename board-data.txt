@@ -1,0 +1,92 @@
+# Luskwood Board data notecard.
+# In world: create a notecard named exactly "Board Data" in the board root's
+# contents and paste this file into it. The "Board Data" script reads it at
+# every boot and seeds the deed table and both card decks into linkset data.
+# Edit this notecard and reset the Board Data script to apply changes; no
+# script editing needed.
+#
+# Format:
+#   Lines starting with # and blank lines are ignored.
+#   d|Name|type|price|group    one deed, 40 lines in board order 0..39
+#   f|Card text|effect        one Fate card (do not use "|" inside the text)
+#   u|Card text|effect        one Community Fund card
+#   Lines are capped at 255 bytes; keep each line short.
+#
+# Deed types: 0 property, 1 rail, 2 utility, 3 Fate deck, 4 Community Fund
+#   deck, 5 tax, 6 GO, 7 jail corner, 8 go-to-jail corner, 9 park corner.
+# Color groups: 0 none, 1 green, 2 light blue, 3 dark blue, 4 pink,
+#   5 orange, 6 yellow, 7 red, 8 brown.
+# Card effects: payN, getN (collect), gotN (go to space N), jail, bac3
+#   (back 3 spaces), nex (nearest rail). The effect is a three-letter verb
+#   plus a bare number; got10 is valid, goto10 is not.
+#
+# The names below are real Luskwood locations and belong to Luskwood. If you
+# build your own game with this code, replace every name and card text here
+# with your own, and keep it clear of Luskwood's and Hasbro's trademarks.
+
+# ---- 40 deeds in board order (0 = GO first) --------------------------------
+
+d|GO|6|0|0
+d|Dance Drink or Die|0|60|8
+d|Community Fund|4|0|0
+d|Morris Sandbox|0|60|8
+d|Pay Land Tier|5|150|0
+d|Milkyway Stargate|1|200|0
+d|Primtionary|0|100|2
+d|Fate|3|0|0
+d|Perry Playground|0|100|2
+d|Zendo Board|0|120|2
+d|Visiting the Cornfield|7|0|0
+d|Perry Arcade|0|160|4
+d|Electric Stabilizer|2|200|0
+d|Clara Public Cabins|0|140|4
+d|Forgotten Shack|0|140|4
+d|Linden Bell|1|150|0
+d|Amphitheatre|0|180|5
+d|Community Fund|4|0|0
+d|Luskwood General Store|0|180|5
+d|Eltee Head Pub|0|200|5
+d|Free Camping|9|0|0
+d|Trotsdale Square|0|220|7
+d|Fate|3|0|0
+d|Olive Cabin|0|220|7
+d|H-Bomb Lounge|0|240|7
+d|Teleport Stones|1|200|0
+d|Lusk Estates|0|260|6
+d|Squeegee Park|0|260|6
+d|Lighthouse Service|2|150|0
+d|Retro Skunk Cafe|0|280|6
+d|Go To Cornfield|8|0|0
+d|Tehama Sands|0|300|1
+d|Freelon Wilds|0|300|1
+d|Community Fund|4|0|0
+d|Tehama Estates|0|320|1
+d|Aerodrome|1|200|0
+d|Fate|3|0|0
+d|The Old Lab|0|350|3
+d|Pay Resident|5|150|0
+d|Tree Platform|0|400|3
+
+# ---- Fate deck (10 cards) ---------------------------------------------------
+
+f|Pay your tier early. Pay L$150|pay150
+f|You found a lucky prim. Collect L$50|get50
+f|Teleport error: visit the Cornfield gate|got10
+f|Region restart rolled you back 3 spaces|bac3
+f|The Cornfield guards arrest you. Go directly|jail
+f|Catch the next pod: nearest station|nex
+f|Your item sold on the marketplace. Collect L$100|get100
+f|Sim rollback refund. Collect L$20|get20
+f|Premium account bonus. Collect L$150|get150
+f|Griefing fine. Pay L$50|pay50
+
+# ---- Community Fund deck (8 cards) -------------------------------------------
+
+u|Group gift split. Collect L$50|get50
+u|Tier refund. Collect L$100|get100
+u|Pay the region cleanup fee. Pay L$100|pay100
+u|You won a photo contest. Collect L$120|get120
+u|Deadhead teleports cost you. Pay L$50|pay50
+u|Linden Bell dividend. Collect L$25|get25
+u|Your rental box paid out. Collect L$75|get75
+u|You mowed the community field. Pay L$30|pay30

@@ -1,33 +1,34 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.2
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.3
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
-//   1. DATA: it seeds the game tables into linkset data at every boot.
+//   1. DATA: it reads the "Board Data" NOTECARD from the root inventory and
+//      seeds the deed table and both card decks into linkset data.
 //   2. UI: it owns every piece of resident-facing input and output.
 //
-// WHY THE UI LIVES HERE: the engine script kept dying with Stack-Heap
-// Collision because its 64 KB Mono budget had to hold the game logic AND
-// the whole chat/dialog interaction layer. This script seeds its tables
-// in one pass and then has almost its whole budget idle, so the UI layer
-// (which needs roughly the same amount of code as the seed) moves in here
-// for free:
-//   - the dialog channel listen (armed only while a window is open, one
-//     press per window) and the owner admin channel (channel 1)
-//   - all llDialog windows: it builds the player menus itself from
-//     linkset data (deeds, ownership, houses) plus the engine's state
-//     mirror, and interprets each press into a semantic event
-//   - all narration (whisper, instant message, owner say)
-//   - the owner "Dump State" formatting
-//   - the touch relay and the whole calibration capture
-// The engine keeps every game decision and validates every event.
+// WHY THE STRINGS LIVE IN A NOTECARD: the deed names and card texts are the
+// whole brand of the game. Keeping them in a notecard means anyone running
+// their own version rebrands the entire game by editing text, never LSL
+// code, and the script keeps its literals (and its budget) free. The
+// notecard is read line by line through the dataserver event at every boot
+// and re-seeds the linkset data, so editing the notecard and resetting this
+// script applies changes with no recompile.
 //
-// KEYS WRITTEN by the seed (all idempotent, safe to reset anytime):
+// NOTECARD FORMAT (file: board-data.txt in the repository):
+//   - lines starting with # and blank lines are ignored
+//   - d|Name|type|price|group     one deed, 40 lines in board order 0..39
+//   - f|Card text|effect         one Fate card (no "|" in the text)
+//   - u|Card text|effect         one Community Fund card
+//   - lines are capped at 255 bytes by the dataserver; keep them short
+//
+// KEYS WRITTEN (idempotent, safe to reset anytime):
 //   deed0 .. deed39   "Name|type|price|group"  one key per board space
 //   chance            the Fate deck CSV, cards "text|effect" comma-joined
 //   chest             the Community Fund deck CSV
-//   coords            the 40-space capture blob, ONLY written when the key
-//                     is empty, so a live calibration is NEVER clobbered
+//   coords            the 40-space capture blob, seeded from the built-in
+//                     fallback ONLY when the key is empty, so a live
+//                     calibration is NEVER clobbered
 //
 // Commands FROM the engine (llMessageLinked num 7403, pipe-separated):
 //   SAY|text                  whisper the text on channel 0
@@ -48,144 +49,15 @@
 //   TOUCH|link|key|<pos>      raw touch (pos text: commas, no pipes)
 //   SYNCQ                     engine answers with SYNC
 //
-// BOOT ORDER: the seed runs first; whichever way the race with the
-// engine goes, the state mirror converges. If this script finishes first,
-// its SYNCQ is dropped by a not-yet-booted engine and the engine's own
-// SYNC push at tryBoot covers it. If the engine boots first, its SYNC is
-// missed until this script's listens open, and the SYNCQ sent right after
-// seeding asks for it again.
-//
-// Type codes match the engine: T_PROP 0, T_RAIL 1, T_UTIL 2, T_CHANCE 3,
-// T_CHEST 4, T_TAX 5, T_GO 6, T_JAIL 7, T_GOTOJAIL 8, T_PARK 9.
-// Group codes match the engine: G_NONE 0, G_GREEN 1, G_LBLUE 2, G_DBLUE 3,
-// G_PINK 4, G_ORANGE 5, G_YELLOW 6, G_RED 7, G_BROWN 8.
-//
-// VERIFY flags still open on the board art (same as the engine had them):
-// pink order 11/13/14, Electric Stabilizer name+price at 12, Linden Bell
-// price at 15, Teleport Stones price+type at 25, tax amounts at 4 and 38.
+// BOOT: the engine boots as soon as the linkset data key deed39 exists, so
+// this reader buffers the deeds and writes deed39 LAST; a partial read can
+// never boot the engine on a half-seeded table. On the very first boot ever
+// the engine's poll timer waits until the read finishes. On later boots the
+// previous keys still exist, the engine boots on them, and this pass
+// re-seeds the same (or newly edited) values over the top.
 // ============================================================================
 
-seed() {
-    // ---- deed table: 40 spaces in board order, GO first -------------------
-    llLinksetDataWrite("deed0",  "GO|6|0|0");
-    llLinksetDataWrite("deed1",  "Dance Drink or Die|0|60|8");
-    llLinksetDataWrite("deed2",  "Community Fund|4|0|0");
-    llLinksetDataWrite("deed3",  "Morris Sandbox|0|60|8");
-    llLinksetDataWrite("deed4",  "Pay Land Tier|5|150|0");     // VERIFY amount
-    llLinksetDataWrite("deed5",  "Milkyway Stargate|1|200|0");
-    llLinksetDataWrite("deed6",  "Primtionary|0|100|2");
-    llLinksetDataWrite("deed7",  "Fate|3|0|0");
-    llLinksetDataWrite("deed8",  "Perry Playground|0|100|2");
-    llLinksetDataWrite("deed9",  "Zendo Board|0|120|2");
-    llLinksetDataWrite("deed10", "Visiting the Cornfield|7|0|0");
-    llLinksetDataWrite("deed11", "Perry Arcade|0|160|4");      // VERIFY order 11/13/14
-    llLinksetDataWrite("deed12", "Electric Stabilizer|2|200|0"); // VERIFY name+price
-    llLinksetDataWrite("deed13", "Clara Public Cabins|0|140|4"); // VERIFY order 11/13/14
-    llLinksetDataWrite("deed14", "Forgotten Shack|0|140|4");    // VERIFY order 11/13/14
-    llLinksetDataWrite("deed15", "Linden Bell|1|150|0");       // VERIFY price
-    llLinksetDataWrite("deed16", "Amphitheatre|0|180|5");
-    llLinksetDataWrite("deed17", "Community Fund|4|0|0");
-    llLinksetDataWrite("deed18", "Luskwood General Store|0|180|5");
-    llLinksetDataWrite("deed19", "Eltee Head Pub|0|200|5");
-    llLinksetDataWrite("deed20", "Free Camping|9|0|0");
-    llLinksetDataWrite("deed21", "Trotsdale Square|0|220|7");
-    llLinksetDataWrite("deed22", "Fate|3|0|0");
-    llLinksetDataWrite("deed23", "Olive Cabin|0|220|7");
-    llLinksetDataWrite("deed24", "H-Bomb Lounge|0|240|7");
-    llLinksetDataWrite("deed25", "Teleport Stones|1|200|0");  // VERIFY price+type
-    llLinksetDataWrite("deed26", "Lusk Estates|0|260|6");
-    llLinksetDataWrite("deed27", "Squeegee Park|0|260|6");
-    llLinksetDataWrite("deed28", "Lighthouse Service|2|150|0");
-    llLinksetDataWrite("deed29", "Retro Skunk Cafe|0|280|6");
-    llLinksetDataWrite("deed30", "Go To Cornfield|8|0|0");
-    llLinksetDataWrite("deed31", "Tehama Sands|0|300|1");
-    llLinksetDataWrite("deed32", "Freelon Wilds|0|300|1");
-    llLinksetDataWrite("deed33", "Community Fund|4|0|0");
-    llLinksetDataWrite("deed34", "Tehama Estates|0|320|1");
-    llLinksetDataWrite("deed35", "Aerodrome|1|200|0");
-    llLinksetDataWrite("deed36", "Fate|3|0|0");
-    llLinksetDataWrite("deed37", "The Old Lab|0|350|3");
-    llLinksetDataWrite("deed38", "Pay Resident|5|150|0");     // VERIFY amount
-    llLinksetDataWrite("deed39", "Tree Platform|0|400|3");
-
-    // ---- Fate deck: text|effect, comma between cards -----------------------
-    string chance = "Pay your tier early. Pay L$150|pay150,";
-    chance += "You found a lucky prim. Collect L$50|get50,";
-    chance += "Teleport error: visit the Cornfield gate|got10,";
-    chance += "Region restart rolled you back 3 spaces|back3,";
-    chance += "The Cornfield guards arrest you. Go directly|jail,";
-    chance += "Catch the next pod: nearest station|nextrail,";
-    chance += "Your item sold on the marketplace. Collect L$100|get100,";
-    chance += "Sim rollback refund. Collect L$20|get20,";
-    chance += "Premium account bonus. Collect L$150|get150,";
-    chance += "Griefing fine. Pay L$50|pay50";
-    llLinksetDataWrite("chance", chance);
-
-    // ---- Community Fund deck -----------------------------------------------
-    string chest = "Group gift split. Collect L$50|get50,";
-    chest += "Tier refund. Collect L$100|get100,";
-    chest += "Pay the region cleanup fee. Pay L$100|pay100,";
-    chest += "You won a photo contest. Collect L$120|get120,";
-    chest += "Deadhead teleports cost you. Pay L$50|pay50,";
-    chest += "Linden Bell dividend. Collect L$25|get25,";
-    chest += "Your rental box paid out. Collect L$75|get75,";
-    chest += "You mowed the community field. Pay L$30|pay30";
-    llLinksetDataWrite("chest", chest);
-
-    // ---- coordinate fallback: only when never calibrated -------------------
-    // The 2026-12-10 probe capture (board 0.6x0.6) scaled by 5/3 for the
-    // 1x1x0.01 resize. A live calibration in "coords" always wins; this
-    // blob is only written when the key is empty. The calibration capture
-    // below is the one thing allowed to clear the key first.
-    if (llLinksetDataRead("coords") == "") {
-        string c = "<0.41010,-0.40795,0.00500>;";
-        c += "<0.30917,-0.42068,0.00500>;";
-        c += "<0.23262,-0.41970,0.00500>;";
-        c += "<0.15457,-0.42383,0.00500>;";
-        c += "<0.07660,-0.41357,0.00500>;";
-        c += "<-0.00158,-0.41685,0.00500>;";
-        c += "<-0.07722,-0.41918,0.00500>;";
-        c += "<-0.15488,-0.41738,0.00500>;";
-        c += "<-0.23488,-0.41905,0.00500>;";
-        c += "<-0.30480,-0.41862,0.00500>;";
-        c += "<-0.40028,-0.40135,0.00500>;";
-        c += "<-0.40743,-0.30815,0.00500>;";
-        c += "<-0.40970,-0.23107,0.00500>;";
-        c += "<-0.41812,-0.15353,0.00500>;";
-        c += "<-0.42015,-0.07848,0.00500>;";
-        c += "<-0.41802,0.00010,0.00500>;";
-        c += "<-0.41767,0.07937,0.00500>;";
-        c += "<-0.41405,0.15317,0.00500>;";
-        c += "<-0.42005,0.23035,0.00500>;";
-        c += "<-0.41982,0.30810,0.00500>;";
-        c += "<-0.41018,0.40833,0.00500>;";
-        c += "<-0.31283,0.41165,0.00500>;";
-        c += "<-0.23425,0.41482,0.00500>;";
-        c += "<-0.15368,0.42018,0.00500>;";
-        c += "<-0.08075,0.42058,0.00500>;";
-        c += "<0.00067,0.42038,0.00500>;";
-        c += "<0.07558,0.42265,0.00500>;";
-        c += "<0.15402,0.42262,0.00500>;";
-        c += "<0.23328,0.41895,0.00500>;";
-        c += "<0.31295,0.42063,0.00500>;";
-        c += "<0.40927,0.40830,0.00500>;";
-        c += "<0.42127,0.31162,0.00500>;";
-        c += "<0.42033,0.23463,0.00500>;";
-        c += "<0.41598,0.15600,0.00500>;";
-        c += "<0.42035,0.07995,0.00500>;";
-        c += "<0.41623,-0.00325,0.00500>;";
-        c += "<0.41815,-0.07775,0.00500>;";
-        c += "<0.42243,-0.15437,0.00500>;";
-        c += "<0.41822,-0.23160,0.00500>;";
-        c += "<0.42145,-0.30545,0.00500>";
-        llLinksetDataWrite("coords", c);
-        llOwnerSay("Board Data: seeded 40 spaces, 2 decks and the " +
-                   "coordinate fallback.");
-        return;
-    }
-    llOwnerSay("Board Data: seeded 40 spaces and 2 decks; existing " +
-               "calibration kept.");
-}
+string  NOTE = "Board Data";   // notecard name in the root inventory
 
 // ---------- UI tunables -----------------------------------------------------
 integer gAdminCh = 1;   // owner-only admin channel; say "menu"
@@ -202,6 +74,15 @@ integer gCalOn = FALSE;    // calibration capture running
 integer gCalIdx = 0;       // calibration points recorded
 list    gBuildNames;       // build window buttons (deed names)
 list    gBuildIdx;         // matching space numbers
+
+// ---------- notecard read state ---------------------------------------------
+integer gNcLine = 0;       // line being read
+key     gNcQid = NULL_KEY;  // pending dataserver query
+list    gDeedBuf;           // deed rows in notecard order
+string  gFate = "";         // Fate deck CSV being built
+string  gFund = "";         // Community Fund deck CSV being built
+integer gFateN = 0;         // Fate cards seen
+integer gFundN = 0;         // Community Fund cards seen
 
 // ---------- UI helpers (defined before first use) ---------------------------
 sendE(string cmd) {
@@ -430,24 +311,134 @@ press(key id, string msg) {
     gCtx = "";
 }
 
+// ---------- notecard reader ---------------------------------------------------
+ncStart() {
+    if (llGetInventoryType(NOTE) != INVENTORY_NOTECARD) {
+        llOwnerSay("Board Data: notecard \"" + NOTE + "\" is missing " +
+                   "from the root inventory. Deeds and cards will not " +
+                   "seed. Create the notecard and reset this script.");
+        return;
+    }
+    gNcLine = 0;
+    gDeedBuf = [];
+    gFate = ""; gFund = ""; gFateN = 0; gFundN = 0;
+    gNcQid = llGetNotecardLine(NOTE, gNcLine);
+}
+// one parsed notecard line; comment and blank lines never arrive here
+ncLine(string line) {
+    list p = llParseString2List(line, ["|"], []);
+    string kind = llList2String(p, 0);
+    if (kind == "d" && llGetListLength(p) >= 5) {
+        gDeedBuf += [llDumpList2String(llList2List(p, 1, -1), "|")];
+    } else if (kind == "f" && llGetListLength(p) >= 3) {
+        if (gFateN > 0) gFate += ",";
+        gFate += llList2String(p, 1) + "|" + llList2String(p, 2);
+        gFateN++;
+    } else if (kind == "u" && llGetListLength(p) >= 3) {
+        if (gFundN > 0) gFund += ",";
+        gFund += llList2String(p, 1) + "|" + llList2String(p, 2);
+        gFundN++;
+    }
+}
+// end of the notecard: write everything, deed39 LAST so a partially
+// seeded table can never boot the engine
+ncFinish() {
+    gNcQid = NULL_KEY;
+    integer dn = llGetListLength(gDeedBuf);
+    if (dn == 0) {
+        llOwnerSay("Board Data: the notecard has no deed lines. Check " +
+                   "the d|Name|type|price|group format.");
+        return;
+    }
+    while (dn < 40) {
+        gDeedBuf += ["Unnamed|0|0|0"];
+        dn++;
+    }
+    integer i;
+    for (i = 0; i < 39; i++)
+        llLinksetDataWrite("deed" + (string)i, llList2String(gDeedBuf, i));
+    llLinksetDataWrite("deed39", llList2String(gDeedBuf, 39));
+    if (gFateN > 0) llLinksetDataWrite("chance", gFate);
+    if (gFundN > 0) llLinksetDataWrite("chest", gFund);
+    llOwnerSay("Board Data: seeded " + (string)llGetListLength(gDeedBuf) +
+               " spaces, " + (string)gFateN + " Fate cards and " +
+               (string)gFundN + " Community Fund cards.");
+    // ---- coordinate fallback: only when never calibrated -------------------
+    // The 2026-12-10 probe capture (board 0.6x0.6) scaled by 5/3 for the
+    // 1x1x0.01 resize. A live calibration in "coords" always wins; this
+    // blob is only written when the key is empty. The calibration capture
+    // above is the one thing allowed to clear the key first.
+    if (llLinksetDataRead("coords") == "") {
+        string c = "<0.41010,-0.40795,0.00500>;";
+        c += "<0.30917,-0.42068,0.00500>;";
+        c += "<0.23262,-0.41970,0.00500>;";
+        c += "<0.15457,-0.42383,0.00500>;";
+        c += "<0.07660,-0.41357,0.00500>;";
+        c += "<-0.00158,-0.41685,0.00500>;";
+        c += "<-0.07722,-0.41918,0.00500>;";
+        c += "<-0.15488,-0.41738,0.00500>;";
+        c += "<-0.23488,-0.41905,0.00500>;";
+        c += "<-0.30480,-0.41862,0.00500>;";
+        c += "<-0.40028,-0.40135,0.00500>;";
+        c += "<-0.40743,-0.30815,0.00500>;";
+        c += "<-0.40970,-0.23107,0.00500>;";
+        c += "<-0.41812,-0.15353,0.00500>;";
+        c += "<-0.42015,-0.07848,0.00500>;";
+        c += "<-0.41802,0.00010,0.00500>;";
+        c += "<-0.41767,0.07937,0.00500>;";
+        c += "<-0.41405,0.15317,0.00500>;";
+        c += "<-0.42005,0.23035,0.00500>;";
+        c += "<-0.41982,0.30810,0.00500>;";
+        c += "<-0.41018,0.40833,0.00500>;";
+        c += "<-0.31283,0.41165,0.00500>;";
+        c += "<-0.23425,0.41482,0.00500>;";
+        c += "<-0.15368,0.42018,0.00500>;";
+        c += "<-0.08075,0.42058,0.00500>;";
+        c += "<0.00067,0.42038,0.00500>;";
+        c += "<0.07558,0.42265,0.00500>;";
+        c += "<0.15402,0.42262,0.00500>;";
+        c += "<0.23328,0.41895,0.00500>;";
+        c += "<0.31295,0.42063,0.00500>;";
+        c += "<0.40927,0.40830,0.00500>;";
+        c += "<0.42127,0.31162,0.00500>;";
+        c += "<0.42033,0.23463,0.00500>;";
+        c += "<0.41598,0.15600,0.00500>;";
+        c += "<0.42035,0.07995,0.00500>;";
+        c += "<0.41623,-0.00325,0.00500>;";
+        c += "<0.41815,-0.07775,0.00500>;";
+        c += "<0.42243,-0.15437,0.00500>;";
+        c += "<0.41822,-0.23160,0.00500>;";
+        c += "<0.42145,-0.30545,0.00500>";
+        llLinksetDataWrite("coords", c);
+        llOwnerSay("Board Data: seeded the coordinate fallback.");
+    }
+}
+
 default {
     state_entry() {
-        // 1. seed the tables (the engine boots as soon as deed39 exists)
-        seed();
-        // 2. open the UI: dialog channel from the object key, masked to
+        // 1. open the UI: dialog channel from the object key, masked to
         // stay negative and nonzero (same formula as the renderer)
         integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
         gDialogCh = -(h % 1000000000) - 1;
         gDlgLsn = llListen(gDialogCh, "", NULL_KEY, "");
         llListenControl(gDlgLsn, FALSE);
         gAdmLsn = llListen(gAdminCh, "", llGetOwner(), "");
-        // 3. ask the engine for the state mirror (covers both boot orders)
+        // 2. ask the engine for the state mirror
         sendE("SYNCQ");
+        // 3. start the notecard read (async; the dataserver event
+        // finishes it and seeds the tables)
+        ncStart();
     }
     on_rez(integer p) { llResetScript(); }
-    // reseed on every boot: after a wipe, reset this script (or re-rez the
-    // board) and the tables come back. The owner Reset command in the
-    // engine deletes only the game keys, never these table keys.
+    // the notecard reader: one line per callback, EOF ends the read
+    dataserver(key query_id, string data) {
+        if (query_id != gNcQid) return;
+        if (data == EOF) { ncFinish(); return; }
+        string line = llStringTrim(data, STRING_TRIM);
+        if (line != "" && llGetSubString(line, 0, 0) != "#") ncLine(line);
+        gNcLine++;
+        gNcQid = llGetNotecardLine(NOTE, gNcLine);
+    }
     link_message(integer sender, integer num, string str, key id) {
         if (num == 7403) handleCmd(str);
     }

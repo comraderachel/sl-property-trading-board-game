@@ -12,15 +12,16 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative o
 
 ## Trademarks
 
-- The Luskwood name, the space names used here, and the board art belong to Luskwood. Using this code does not grant any right to those trademarks. If you build your own game from this code, rename all resident-facing strings (space names, deck names, card texts, titles) so your game does not trade on Luskwood's marks.
+- The Luskwood name, the space names used here, and the board art belong to Luskwood. Using this code does not grant any right to those trademarks. If you build your own game from this code, rename all resident-facing strings (space names, deck names, card texts, titles) so your game does not trade on Luskwood's marks. Every one of those strings lives in the `board-data.txt` notecard: rebranding is a text edit, no LSL changes needed.
 - Names of the classic property-trading board game genre are trademarks of Hasbro. This project deliberately avoids them: the decks are "Fate" and "Community Fund", the jail corner is "Visiting the Cornfield", and no genre trademark words appear in the scripts. Keep it that way in any derivative.
 
 ## Files
 
 | File | Goes in | What it does |
 | --- | --- | --- |
+| `board-data.txt` | A notecard named "Board Data" in the board root's contents | All editable strings: the 40 deed names, prices and groups, and both card decks. Edit this to rebrand the whole game, no LSL code changes needed |
 | `lsl/board-code.lsl` | Board root prim, script named "Board Code" | Game engine: turns, dice values, rent, cards, ownership, houses, buying, jail, persistence, deck routing. Sends one-line render commands to the renderer and one-line output commands to the data/UI script |
-| `lsl/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: seeds the deed table, both card decks and the coordinate fallback into linkset data at every boot, and owns everything interactive: dialog and admin listens, all menus and dialogs, narration, the touch relay, the calibration capture and the Dump State formatting |
+| `lsl/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: reads the Board Data notecard at every boot and seeds the deed table and card decks into linkset data, and owns everything interactive: dialog and admin listens, all menus and dialogs, narration, the touch relay, the calibration capture and the Dump State formatting |
 | `lsl/board-render.lsl` | Board root prim, THIRD script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
 | `lsl/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
 | `lsl/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
@@ -32,23 +33,24 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative o
 
 1. Build the board linkset: root board prim plus two standing card-deck prims whose names contain "Fate" and "Fund" (for example "Fate Cards" and "Community Fund Cards"). They are the only physical buttons; card draws happen by touching them.
 2. Put the objects "Die", "Player Pebble" and "Marker" in the board root's inventory, exact names, each with its script inside.
-3. In the root prim contents, create a new script named "Board Data" and paste `lsl/board-data.lsl` into it. Save. It seeds the tables and opens the listens immediately, then asks the engine for the current state.
-4. Create a third script named "Board Renderer" and paste `lsl/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
-5. Paste `lsl/board-code.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the data script has seeded the tables, then announces ready.
-6. Owner controls: say `menu` on channel 1. The dialog offers Free Memory, Dump State, Dice Test, Calibrate, End Game, Reset. Text commands `calibrate` and `reset` also work. Button actions only work through the dialog now, not by typing the button text on channel 1.
-7. Players touch the board to join; the first two seated get the Start prompt.
+3. In the root prim contents, create a new notecard named "Board Data" and paste `board-data.txt` into it. Save. This holds every name, price and card in the game.
+4. Create a new script named "Board Data" and paste `lsl/board-data.lsl` into it. Save. It reads the notecard, seeds the tables and opens the listens, then asks the engine for the current state.
+5. Create a third script named "Board Renderer" and paste `lsl/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
+6. Paste `lsl/board-code.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the tables are seeded, then announces ready.
+7. Owner controls: say `menu` on channel 1. The dialog offers Free Memory, Dump State, Dice Test, Calibrate, End Game, Reset. Text commands `calibrate` and `reset` also work. Button actions only work through the dialog, not by typing the button text on channel 1.
+8. Players touch the board to join; the first two seated get the Start prompt.
 
 ## How it works
 
 - Three root-prim scripts, each with its own 64 KB Mono budget: Board Data (tables plus all input and output), Board Renderer (display), Board Code (game rules). The engine talks to the renderer with one-line commands over llMessageLinked (num 7401), the renderer asks for a full re-render after its own reset (num 7402), the engine talks to the data/UI script the same way (num 7403) and it relays every press, word and touch back (num 7404).
 - The data/UI script builds the player menus itself from linkset data plus a state mirror the engine pushes (SYNC) and interprets each press into a semantic event; the engine validates every event against live state and decides.
-- The game tables (40 spaces, two card decks, coordinate fallback) live in linkset data: region-side storage that does not count against any script's memory budget. The data script seeds them; the engine and the UI code read rows on demand.
+- The game tables (40 spaces, two card decks) are defined in the Board Data notecard and seeded into linkset data: region-side storage that does not count against any script's memory budget. The data script reads the notecard once per boot; the engine and the UI code read rows on demand. Editing the notecard and resetting the Board Data script applies changes without recompiling anything.
 - Dice and tokens are not linked prims. The renderer temp-rezzes them from inventory and refreshes the set every 45 seconds (the region sweeps temp prims after about a minute), so nothing counts against the parcel prim limit.
 - Game state persists in linkset data (players, turn, ownership, houses) and survives script reset and region restart. Board calibration also lives in linkset data and is never clobbered by reseeding.
-- No notecard parsing anywhere: notecards cannot even be created inside prim contents on the mobile viewer.
+- No notecard parsing for game state: only the editable brand strings (deeds and cards) are notecard-driven.
 
 ## Status
 
-Alpha, work in progress. Engine v0.5.0, data+UI v0.2, renderer v0.1. The engine script's memory budget is the reason for the three-script split: it exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out. It now compiles with roughly 9.6 KB free. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
+Alpha, work in progress. Engine v0.5.0, data+UI v0.3, renderer v0.1. The engine script's memory budget is the reason for the three-script split: it exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out. It now compiles with roughly 9.6 KB free. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
 
 Contact in world: rachel.possum
