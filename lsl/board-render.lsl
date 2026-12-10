@@ -39,7 +39,7 @@ float   PEBBLE_DZ     = -0.00012; // pebble flush height: board root z plus
 // center z 0.015). Edit x/y to taste if the board art needs them moved.
 vector  DICE_OFF1 = <-0.025, 0.0, 0.015>;
 vector  DICE_OFF2 = <0.025, 0.0, 0.015>;
-// the single Marker object is tinted per assignment. Classic Monopoly
+// the single Marker object is tinted per assignment. Classic
 // coloring: houses dark green, hotels dark red. If you meant the
 // reverse, swap these two literals.
 vector  HOUSE_COLOR = <0.05, 0.3, 0.1>;    // dark green

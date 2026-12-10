@@ -1,10 +1,19 @@
-# Luskwood Monopoly
+# Luskwood Board
 
-A Monopoly-style board game for Luskwood, built as a single Second Life linkset. Spaces are named after real Luskwood locations (Luskwood General Store, Eltee Head Pub, Tehama Estates, the Cornfield jail, and so on).
+A property-trading board game for Second Life, built as a single linkset. Spaces are named after real Luskwood locations (Luskwood General Store, Eltee Head Pub, Tehama Estates, the Cornfield jail, and so on). Two decks drive random events: Fate and the Community Fund.
+
+This is a work in progress, in an alpha state. It compiles, but a full game has not been played end to end yet. Rent ladders are placeholders, several prices are unverified against the board art, and the whole thing may still behave in surprising ways. Expect changes without notice.
 
 One file per script, one script per object slot. Updates are always pushed to the same file path so commit history tracks line changes.
 
-For how the engine works internally (turn flow, the pending-action pump, the three-script split, temp-rez rendering, persistence, the deed table, the memory model, LSL constraints and the roadmap), read [PROJECT.md](PROJECT.md).
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative of these scripts must stay open under the same license.
+
+## Trademarks
+
+- The Luskwood name, the space names used here, and the board art belong to Luskwood. Using this code does not grant any right to those trademarks. If you build your own game from this code, rename all resident-facing strings (space names, deck names, card texts, titles) so your game does not trade on Luskwood's marks.
+- Names of the classic property-trading board game genre are trademarks of Hasbro. This project deliberately avoids them: the decks are "Fate" and "Community Fund", the jail corner is "Visiting the Cornfield", and no genre trademark words appear in the scripts. Keep it that way in any derivative.
 
 ## Files
 
@@ -21,7 +30,7 @@ For how the engine works internally (turn flow, the pending-action pump, the thr
 
 ## Setup
 
-1. Build the board linkset: root board prim plus two standing card-deck prims whose names contain "Chance" and "Chest". They are the only physical buttons; card draws happen by touching them.
+1. Build the board linkset: root board prim plus two standing card-deck prims whose names contain "Fate" and "Fund" (for example "Fate Cards" and "Community Fund Cards"). They are the only physical buttons; card draws happen by touching them.
 2. Put the objects "Die", "Player Pebble" and "Marker" in the board root's inventory, exact names, each with its script inside.
 3. In the root prim contents, create a new script named "Board Data" and paste `lsl/board-data.lsl` into it. Save. It seeds the tables and opens the listens immediately, then asks the engine for the current state.
 4. Create a third script named "Board Renderer" and paste `lsl/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
@@ -40,6 +49,6 @@ For how the engine works internally (turn flow, the pending-action pump, the thr
 
 ## Status
 
-Engine v0.5.0, data+UI v0.2, renderer v0.1. The v0.3.x through v0.4.1 engines died at save with Mono Stack-Heap Collisions even after the tables moved to linkset data and the rendering layer got its own script: the compiled game code plus the whole chat/dialog interaction layer still exceeded the 64 KB budget. v0.5.0 splits the interaction layer out of the engine; it lives inside the Board Data script, which had almost its whole budget idle after seeding. The engine keeps only game rules and state. The engine prints free-memory checkpoints (MEM boot / MEM ready); read them after the first successful boot. Rent ladders are price/10 placeholders pending real Monopoly-style rent tables.
+Alpha, work in progress. Engine v0.5.0, data+UI v0.2, renderer v0.1. The engine script's memory budget is the reason for the three-script split: it exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out. It now compiles with roughly 9.6 KB free. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
 
 Contact in world: rachel.possum

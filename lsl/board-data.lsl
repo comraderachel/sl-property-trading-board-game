@@ -24,8 +24,8 @@
 //
 // KEYS WRITTEN by the seed (all idempotent, safe to reset anytime):
 //   deed0 .. deed39   "Name|type|price|group"  one key per board space
-//   chance            the Chance deck CSV, cards "text|effect" comma-joined
-//   chest             the Community Chest deck CSV
+//   chance            the Fate deck CSV, cards "text|effect" comma-joined
+//   chest             the Community Fund deck CSV
 //   coords            the 40-space capture blob, ONLY written when the key
 //                     is empty, so a live calibration is NEVER clobbered
 //
@@ -69,27 +69,27 @@ seed() {
     // ---- deed table: 40 spaces in board order, GO first -------------------
     llLinksetDataWrite("deed0",  "GO|6|0|0");
     llLinksetDataWrite("deed1",  "Dance Drink or Die|0|60|8");
-    llLinksetDataWrite("deed2",  "Community Chest|4|0|0");
+    llLinksetDataWrite("deed2",  "Community Fund|4|0|0");
     llLinksetDataWrite("deed3",  "Morris Sandbox|0|60|8");
     llLinksetDataWrite("deed4",  "Pay Land Tier|5|150|0");     // VERIFY amount
     llLinksetDataWrite("deed5",  "Milkyway Stargate|1|200|0");
     llLinksetDataWrite("deed6",  "Primtionary|0|100|2");
-    llLinksetDataWrite("deed7",  "Chance|3|0|0");
+    llLinksetDataWrite("deed7",  "Fate|3|0|0");
     llLinksetDataWrite("deed8",  "Perry Playground|0|100|2");
     llLinksetDataWrite("deed9",  "Zendo Board|0|120|2");
-    llLinksetDataWrite("deed10", "Just Visiting|7|0|0");
+    llLinksetDataWrite("deed10", "Visiting the Cornfield|7|0|0");
     llLinksetDataWrite("deed11", "Perry Arcade|0|160|4");      // VERIFY order 11/13/14
     llLinksetDataWrite("deed12", "Electric Stabilizer|2|200|0"); // VERIFY name+price
     llLinksetDataWrite("deed13", "Clara Public Cabins|0|140|4"); // VERIFY order 11/13/14
     llLinksetDataWrite("deed14", "Forgotten Shack|0|140|4");    // VERIFY order 11/13/14
     llLinksetDataWrite("deed15", "Linden Bell|1|150|0");       // VERIFY price
     llLinksetDataWrite("deed16", "Amphitheatre|0|180|5");
-    llLinksetDataWrite("deed17", "Community Chest|4|0|0");
+    llLinksetDataWrite("deed17", "Community Fund|4|0|0");
     llLinksetDataWrite("deed18", "Luskwood General Store|0|180|5");
     llLinksetDataWrite("deed19", "Eltee Head Pub|0|200|5");
     llLinksetDataWrite("deed20", "Free Camping|9|0|0");
     llLinksetDataWrite("deed21", "Trotsdale Square|0|220|7");
-    llLinksetDataWrite("deed22", "Chance|3|0|0");
+    llLinksetDataWrite("deed22", "Fate|3|0|0");
     llLinksetDataWrite("deed23", "Olive Cabin|0|220|7");
     llLinksetDataWrite("deed24", "H-Bomb Lounge|0|240|7");
     llLinksetDataWrite("deed25", "Teleport Stones|1|200|0");  // VERIFY price+type
@@ -100,18 +100,18 @@ seed() {
     llLinksetDataWrite("deed30", "Go To Cornfield|8|0|0");
     llLinksetDataWrite("deed31", "Tehama Sands|0|300|1");
     llLinksetDataWrite("deed32", "Freelon Wilds|0|300|1");
-    llLinksetDataWrite("deed33", "Community Chest|4|0|0");
+    llLinksetDataWrite("deed33", "Community Fund|4|0|0");
     llLinksetDataWrite("deed34", "Tehama Estates|0|320|1");
     llLinksetDataWrite("deed35", "Aerodrome|1|200|0");
-    llLinksetDataWrite("deed36", "Chance|3|0|0");
+    llLinksetDataWrite("deed36", "Fate|3|0|0");
     llLinksetDataWrite("deed37", "The Old Lab|0|350|3");
     llLinksetDataWrite("deed38", "Pay Resident|5|150|0");     // VERIFY amount
     llLinksetDataWrite("deed39", "Tree Platform|0|400|3");
 
-    // ---- Chance deck: text|effect, comma between cards ---------------------
+    // ---- Fate deck: text|effect, comma between cards -----------------------
     string chance = "Pay your tier early. Pay L$150|pay150,";
     chance += "You found a lucky prim. Collect L$50|get50,";
-    chance += "Teleport error: proceed to Just Visiting|goto20,";
+    chance += "Teleport error: visit the Cornfield gate|got10,";
     chance += "Region restart rolled you back 3 spaces|back3,";
     chance += "The Cornfield guards arrest you. Go directly|jail,";
     chance += "Catch the next pod: nearest station|nextrail,";
@@ -121,7 +121,7 @@ seed() {
     chance += "Griefing fine. Pay L$50|pay50";
     llLinksetDataWrite("chance", chance);
 
-    // ---- Community Chest deck ----------------------------------------------
+    // ---- Community Fund deck -----------------------------------------------
     string chest = "Group gift split. Collect L$50|get50,";
     chest += "Tier refund. Collect L$100|get100,";
     chest += "Pay the region cleanup fee. Pay L$100|pay100,";

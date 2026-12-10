@@ -5,10 +5,10 @@
 // Linkset expected (3 prims):
 //   Root  = board prim (this script, board texture).
 //   2 child prims for the card decks, standing on the board for a
-//           stacked-cards look. Their NAMES must contain "Chance" and
-//           "Chest" (matched case-insensitively at startup). In play
-//           they are the physical card-draw buttons: landing on Chance
-//           or Community Chest prompts the player to touch that deck
+//           stacked-cards look. Their NAMES must contain "Fate" and
+//           "Fund" (matched case-insensitively at startup). In play
+//           they are the physical card-draw buttons: landing on Fate
+//           or Community Fund prompts the player to touch that deck
 //           prim, and only that prim draws the card. No other buttons
 //           exist: every other touch on the linkset opens the menu.
 //   The die, player piece and build markers are NOT linked: they live
@@ -394,22 +394,22 @@ queueLand(integer pRow, integer space) {
 // ---------- card deck buttons (the two standing card prims) ------------------
 findDecks() {
     // deck prims by name substring, so any prim naming works as long as
-    // it contains "chance" / "chest" (case-insensitive)
+    // it contains "fate" / "fund" (case-insensitive)
     gChanceLink = 0; gChestLink = 0;
     integer i;
     for (i = 2; i <= llGetNumberOfPrims(); i++) {
         string n = llToLower(llGetLinkName(i));
-        if (llSubStringIndex(n, "chance") >= 0) gChanceLink = i;
-        else if (llSubStringIndex(n, "chest") >= 0) gChestLink = i;
+        if (llSubStringIndex(n, "fate") >= 0) gChanceLink = i;
+        else if (llSubStringIndex(n, "fund") >= 0) gChestLink = i;
     }
     if (gChanceLink == 0 || gChestLink == 0)
         ownSay("WARNING: no card deck prims found. Link two prims " +
-                "named with \"Chance\" and \"Chest\"; card draws fall " +
+                "named with \"Fate\" and \"Fund\"; card draws fall " +
                 "back to nothing until then.");
 }
 string deckNameOf(integer d) {
-    if (d == PEND_CHANCE) return "Chance";
-    return "Community Chest";
+    if (d == PEND_CHANCE) return "Fate";
+    return "Community Fund";
 }
 string deckCsvOf(integer d) {
     if (d == PEND_CHANCE) return llLinksetDataRead("chance");
@@ -504,8 +504,8 @@ applyCard(integer pRow, string eff) {
         queueLand(pRow, arg);
         return;
     } else if (verb == "jai") {
-        gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-        moveTokenCmd(pRow, 20);
+        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+        moveTokenCmd(pRow, 10);
         whisper("Sent to the Cornfield!");
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
@@ -542,12 +542,12 @@ landOn(integer pRow, integer space, integer roll) {
     whisper(nm + " lands on " + nmS + ".");
     if (type == T_CHANCE) {
         gCardWait = PEND_CHANCE; gCardRow = pRow;
-        tell(pid, "Touch the Chance deck to draw your card.");
+        tell(pid, "Touch the Fate deck to draw your card.");
         return;
     }
     if (type == T_CHEST) {
         gCardWait = PEND_CHEST; gCardRow = pRow;
-        tell(pid, "Touch the Community Chest deck to draw your card.");
+        tell(pid, "Touch the Community Fund deck to draw your card.");
         return;
     }
     if (type == T_TAX) {
@@ -556,8 +556,8 @@ landOn(integer pRow, integer space, integer roll) {
         saveState(); endTurn(); return;
     }
     if (type == T_GOTOJAIL) {
-        gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-        moveTokenCmd(pRow, 20);
+        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+        moveTokenCmd(pRow, 10);
         whisper("Go directly to the Cornfield!");
         saveState(); endTurn(); return;
     }
@@ -609,8 +609,8 @@ doRoll(integer pRow) {
         gDoublesCount++;
         if (gDoublesCount >= 3) {
             whisper("Three doubles in a row, straight to the Cornfield!");
-            gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-            moveTokenCmd(pRow, 20);
+            gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+            moveTokenCmd(pRow, 10);
             gDoublesCount = 0;
             saveState(); endTurn(); return;
         }
@@ -933,9 +933,9 @@ default {
             if (gInGame) llSetTimerEvent(1.0);
             if (pend == PEND_LAND) landOn(row, space, 0);
             else if (pend == PEND_CHANCE)
-                drawCard(row, deckCsvOf(PEND_CHANCE), "Chance");
+                drawCard(row, deckCsvOf(PEND_CHANCE), "Fate");
             else if (pend == PEND_CHEST)
-                drawCard(row, deckCsvOf(PEND_CHEST), "Community Chest");
+                drawCard(row, deckCsvOf(PEND_CHEST), "Community Fund");
             return;
         }
         if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0) {
