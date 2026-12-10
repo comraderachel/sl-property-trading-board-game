@@ -4,6 +4,8 @@ A Monopoly-style board game for Luskwood, built as a single Second Life linkset.
 
 One file per script, one script per object slot. Updates are always pushed to the same file path so commit history tracks line changes.
 
+For how the engine works internally (turn flow, the pending-action pump, temp-rez rendering, persistence, the deed table, the memory model, LSL constraints and the roadmap), read [PROJECT.md](PROJECT.md).
+
 ## Files
 
 | File | Goes in | What it does |
