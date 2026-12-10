@@ -1,6 +1,5 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.4.0 DRAFT
+// LUSKWOOD BOARD - GAME ENGINE  v0.4.1
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -12,13 +11,12 @@
 //           or Community Chest prompts the player to touch that deck
 //           prim, and only that prim draws the card. No other buttons
 //           exist: every other touch on the linkset opens the menu.
-//   The die and player piece are NOT linked: they live in the root
-//           inventory as the objects "Die" and "Player Pebble".
-//   Dice and pebbles are TEMP-REZZED when the game starts (two dice,
-//   one pebble per joined player), so they never count against the
-//   parcel prim limit. The region sweeps temp prims roughly a minute
-//   after rez, so the board rebuilds them from state every
-//   TEMP_REFRESH_S seconds (positions, colors, face values restored).
+//   The die, player piece and build markers are NOT linked: they live
+//           in the root inventory as the objects "Die", "Player Pebble"
+//           and "Marker". All three are TEMP-REZZED while a game runs,
+//           so they never count against the parcel prim limit. The
+//           region sweeps temp prims roughly a minute after rez, so the
+//           renderer rebuilds them from state on a 45 s cycle.
 //
 // Inventory needed in the root:
 //   Die                     die object, die script inside; its six pip
@@ -28,16 +26,21 @@
 //                           a glass half-sphere tinted per player color
 //   Marker                  the ONE build marker object (marker script
 //                           inside), rezzed for every house and every
-//                           hotel; the board tints it HOUSE_COLOR or
-//                           HOTEL_COLOR on bind, so the object itself
-//                           can stay neutral
+//                           hotel; the renderer tints it dark green
+//                           for a house or dark red for a hotel on bind, so
+//                           the object itself can stay neutral
 //
-// ALSO REQUIRED: a second script "Board Data" in this same root prim.
-// It seeds the game tables into LINKSET DATA (region-side storage that
-// does not count against script memory; the engine's 64 KB Mono budget
-// could not hold the tables). Keys it writes: deed0..deed39, chance,
-// chest, coords. The engine reads rows on demand with llLinksetDataRead
-// and waits at boot until the data is present.
+// ALSO REQUIRED in this same root prim: the scripts "Board Data" and
+// "Board Renderer". Board Data seeds the game tables into LINKSET DATA
+// (region-side storage that does not count against script memory; the
+// 64 KB Mono budget could not hold the tables). Keys: deed0..deed39,
+// chance, chest, coords. Board Renderer owns all rezzed objects: dice,
+// pebbles, markers, the 45 s refresh cycle and object binding. This
+// engine sends it one-line commands over llMessageLinked num 7401
+// (PEBBLE, MOVE, DICEROLL, DICESHOW, MARKERS, RSTART, POOFALL, RELOAD)
+// and answers its num 7402 re-render request after a renderer reset.
+// The engine reads table rows on demand with llLinksetDataRead and
+// waits at boot until the data is present.
 //
 // Messaging (per design):
 //   llWhisper   public table narration
@@ -56,20 +59,9 @@ integer GO_SALARY     = 200;
 integer JAIL_FINE     = 50;
 integer JAIL_TURNS    = 3;
 integer TURN_TIMEOUT  = 120;     // seconds before a turn auto-passes (0 = off)
-integer TEMP_REFRESH_S = 45;     // temp prims die in ~60s; rebuild cycle
-float   PEBBLE_DZ     = -0.00012; // pebble flush height: board root z plus
-                                  // 0.00488 sits the half-sphere flush on
-                                  // the top surface (measured live: board
-                                  // at 59.10484, flush pebble 59.10972)
-// two dice spots near the board center (0.02 die on the 0.005 surface:
-// center z 0.015). Edit x/y to taste if the board art needs them moved.
-vector  DICE_OFF1 = <-0.025, 0.0, 0.015>;
-vector  DICE_OFF2 = <0.025, 0.0, 0.015>;
-// the single Marker object is tinted per assignment. Classic Monopoly
-// coloring: houses dark green, hotels dark red. If you meant the
-// reverse, swap these two literals.
-vector  HOUSE_COLOR = <0.05, 0.3, 0.1>;    // dark green
-vector  HOTEL_COLOR = <0.45, 0.05, 0.05>;  // dark red
+// All display tunables (temp refresh cycle, pebble flush height, dice
+// spots, house/hotel tints, seat colors) live in the RENDERER script;
+// this script only decides WHAT to show, not where or how.
 
 // space type codes in the deed table below
 integer T_PROP    = 0;   // property (color group)
@@ -96,7 +88,6 @@ integer G_BROWN = 8;    // brown band (Dance Drink or Die, Morris Sandbox)
 
 // ---------- runtime state ----------------------------------------------------
 list   gPlayers;       // strided x6: key, name, money, space, jailLeft, alive(1/0)
-list   gTokens;        // pebble key per seat (0-3), bound in object_rez
 integer gCur = 0;      // row index of current player
 integer gInGame = FALSE;
 integer gListener = -1;
@@ -107,20 +98,8 @@ key    gDialogTarget = NULL_KEY;   // who the open dialog went to
 string gDialogCtx = "";            // "buy"/"jail"/"main"/"build"
 list   gOwnership;    // spaceIdx|playerRow pairs
 list   gHouses;        // spaceIdx|count pairs
-integer gDie1 = -1; integer gDie2 = -1;
-key    gDieK1 = NULL_KEY; key gDieK2 = NULL_KEY; // temp-rezzed dice keys
-list   gRezQueue;   // bind tags in rez order: "die1","die2","seatN",
-                    // "house","hotel"
-list   gMarkerKeys; // live house/hotel keys (POOF targets on refresh)
-integer gTempStamp = 0;  // unix time of the last temp rebuild
-// seat colors for the glass pebbles (seat 0..3), edit to taste
-list gSeatColors = [<1.0, 0.25, 0.25>, <0.25, 0.5, 1.0>,
-                    <0.3, 0.9, 0.45>, <0.95, 0.8, 0.25>];
+integer gDie1 = -1; integer gDie2 = -1;  // last dice VALUES (objects: renderer)
 integer gDoublesCount = 0;
-// 40 root-relative space centers. The baked capture literal moved into
-// the "Board Data" script (it seeds linkset data "coords" only when the
-// key is empty); a live calibration always wins over the fallback.
-list   gCoord;
 integer gCalibrating = FALSE; integer gCalIdx = 0;
 
 // pending-action pump: breaks the landOn <-> drawCard <-> applyCard cycle
@@ -210,13 +189,8 @@ integer findPlayer(key id) {
         if (llList2Key(gPlayers, i) == id) return i;
     return -1;
 }
-// per-slot nudge so up to 4 tokens on one space do not overlap
-vector seatOffset(integer slot) {
-    if (slot == 0) return <0.06, 0.06, 0>;
-    if (slot == 1) return <-0.06, 0.06, 0>;
-    if (slot == 2) return <0.06, -0.06, 0>;
-    return <-0.06, -0.06, 0>;
-}
+// occupancy nudge index so up to 4 tokens on one space do not overlap;
+// the RENDERER applies the offset, this computes the index from gPlayers
 integer slotOnSpace(integer space, key pid) {
     integer slot = 0; integer i;
     integer myRow = findPlayer(pid);
@@ -224,29 +198,6 @@ integer slotOnSpace(integer space, key pid) {
         if (i != myRow && llList2Integer(gPlayers, i+3) == space) slot++;
     }
     return slot % 4;
-}
-
-loadCoords() {
-    string s = llLinksetDataRead("coords");
-    if (s == "") {
-        llOwnerSay("WARNING: no coordinates. Add the \"Board Data\" " +
-                   "script to this prim, or owner-menu Calibrate for a " +
-                   "fresh capture. Tokens will sit at the board center.");
-        return;
-    }
-    gCoord = [];
-    list rows = llParseString2List(s, [";"], []);
-    integer i;
-    for (i = 0; i < 40; i++) {
-        string r = llList2String(rows, i);
-        if (r != "") gCoord += (vector)r;
-    }
-}
-vector spacePos(integer space, key pid) {
-    if (llGetListLength(gCoord) != 40) return llGetRootPosition(); // uncalibrated
-    vector off = llList2Vector(gCoord, space);
-    if (pid != NULL_KEY) off += seatOffset(slotOnSpace(space, pid));
-    return llGetRootPosition() + off * llGetRootRotation();
 }
 
 integer ownerOf(integer space) {
@@ -318,107 +269,40 @@ integer utilsOwned(integer pRow) {
 whisper(string m) { llWhisper(0, m); }
 tell(key id, string m) { if (id != NULL_KEY) llInstantMessage(id, m); }
 
-// ---------- dice ------------------------------------------------------------
-// Dice are temp-rezzed "Die" objects (die script inside). Each die
-// tumbles itself; the engine only picks values and tells each die its
-// value on the dialog channel. Values are recorded even when the dice
-// objects are missing, so the game still plays.
-sendDie(key dk, integer face) {
-    if (dk != NULL_KEY) llRegionSayTo(dk, gDialogCh, "DIE|" + (string)face);
+// ---------- renderer commands (the Renderer script owns all display) --------
+// One-line commands over llMessageLinked: the renderer rezzes and moves
+// the temp dice, pebbles and markers, runs the 45 s refresh cycle and
+// binds the objects. num 7401 = renderer commands, num 7402 = the
+// renderer asking for a re-render after its own reset.
+sendR(string cmd) {
+    llMessageLinked(LINK_THIS, 7401, cmd, "");
 }
-reDice() {
-    if (llGetInventoryType("Die") != INVENTORY_OBJECT) return;
-    gRezQueue += ["die1", "die2"];
-    llRezObject("Die", llGetRootPosition() + DICE_OFF1 * llGetRootRotation(),
-                ZERO_VECTOR, llGetRootRotation(), gDialogCh);
-    llRezObject("Die", llGetRootPosition() + DICE_OFF2 * llGetRootRotation(),
-                ZERO_VECTOR, llGetRootRotation(), gDialogCh);
+// move a player's pebble; the engine computes the occupancy nudge index
+// from gPlayers, the renderer applies the offset and the position
+moveTokenCmd(integer pRow, integer space) {
+    key pid = llList2Key(gPlayers, pRow);
+    sendR("MOVE|" + (string)(pRow/6) + "|" + (string)space + "|" +
+          (string)slotOnSpace(space, pid));
+}
+// re-send every render command for a running game: used on resume and
+// when the renderer asks after its own reset
+resendRenders() {
+    sendR("MARKERS|" + llDumpList2String(gHouses, ","));
+    integer i;
+    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
+        if (llList2Integer(gPlayers, i+5) != 0)
+            sendR("PEBBLE|" + (string)(i/6) + "|" +
+                  (string)llList2Integer(gPlayers, i+3) + "|" +
+                  (string)slotOnSpace(llList2Integer(gPlayers, i+3),
+                                      llList2Key(gPlayers, i)));
+    }
+    sendR("DICESHOW|" + (string)gDie1 + "|" + (string)gDie2);
+    sendR("RSTART");
 }
 rollDice() {
     gDie1 = 1 + (integer)llFrand(6.0);
     gDie2 = 1 + (integer)llFrand(6.0);
-    sendDie(gDieK1, gDie1);
-    sendDie(gDieK2, gDie2);
-}
-
-// ---------- token + marker rendering ----------------------------------------
-rezPebble(integer pRow) {
-    // one "Player Pebble" per living player, rezzed at the player's
-    // CURRENT space (GO at game start); object_rez binds it and sends
-    // its seat color
-    if (llGetInventoryType("Player Pebble") != INVENTORY_OBJECT) return;
-    integer slot = pRow / 6;
-    key pid = llList2Key(gPlayers, pRow);
-    while (llGetListLength(gTokens) <= slot) gTokens += [NULL_KEY];
-    gRezQueue += ["seat" + (string)slot];
-    vector pos = spacePos(llList2Integer(gPlayers, pRow+3), pid);
-    pos.z += PEBBLE_DZ;
-    llRezObject("Player Pebble", pos, ZERO_VECTOR,
-                llGetRootRotation(), gDialogCh);
-}
-// move the seated player's pebble; the pebble script only obeys this board
-moveToken(key pid, integer space) {
-    integer pRow = findPlayer(pid);
-    if (pRow < 0) return;
-    integer slot = pRow / 6;
-    while (llGetListLength(gTokens) <= slot) gTokens += [NULL_KEY];
-    key tok = llList2Key(gTokens, slot);
-    if (tok == NULL_KEY) return;   // pebble not bound yet (rez pending)
-    vector pos = spacePos(space, pid);
-    pos.z += PEBBLE_DZ;
-    llRegionSayTo(tok, gDialogCh, "MOVE|" + (string)pos);
-}
-rezMarkers() {
-    // render pass: one "Marker" per house (k 0..3) and hotel (k 4) on
-    // every space. Same object for both; the tint that says which it is
-    // arrives in object_rez at bind time. Markers are temp and listen
-    // for POOF (marker script inside).
-    integer i;
-    for (i = 0; i < 40; i++) {
-        integer n = housesOn(i);
-        integer k;
-        for (k = 0; k < n; k++) {
-            if (llGetInventoryType("Marker") != INVENTORY_OBJECT) return;
-            vector pos = spacePos(i, NULL_KEY);
-            if (k == 4) gRezQueue += ["hotel"];
-            else gRezQueue += ["house"];
-            llRezObject("Marker", pos + <0.2*(k%4) - 0.3, 0.25, 0.05>,
-                        ZERO_VECTOR, llGetRootRotation(), gDialogCh);
-        }
-    }
-}
-// temp prims are swept by the region roughly a minute after rez, so while
-// a game runs the board rebuilds them from state on a cycle. The old set
-// is POOFed first so nothing doubles up.
-refreshTemps() {
-    integer i;
-    for (i = 0; i < llGetListLength(gTokens); i++) {
-        key k = llList2Key(gTokens, i);
-        if (k != NULL_KEY) llRegionSayTo(k, gDialogCh, "POOF");
-    }
-    if (gDieK1 != NULL_KEY) llRegionSayTo(gDieK1, gDialogCh, "POOF");
-    if (gDieK2 != NULL_KEY) llRegionSayTo(gDieK2, gDialogCh, "POOF");
-    for (i = 0; i < llGetListLength(gMarkerKeys); i++)
-        llRegionSayTo(llList2Key(gMarkerKeys, i), gDialogCh, "POOF");
-    gTokens = []; gDieK1 = NULL_KEY; gDieK2 = NULL_KEY; gMarkerKeys = [];
-    gTempStamp = llGetUnixTime();
-    rezMarkers();
-    reDice();
-    for (i = 0; i < llGetListLength(gPlayers); i += 6)
-        if (llList2Integer(gPlayers, i+5) != 0) rezPebble(i);
-}
-clearTemps() {
-    // game over: remove every temp object and forget the bindings
-    integer i;
-    for (i = 0; i < llGetListLength(gTokens); i++) {
-        key k = llList2Key(gTokens, i);
-        if (k != NULL_KEY) llRegionSayTo(k, gDialogCh, "POOF");
-    }
-    if (gDieK1 != NULL_KEY) llRegionSayTo(gDieK1, gDialogCh, "POOF");
-    if (gDieK2 != NULL_KEY) llRegionSayTo(gDieK2, gDialogCh, "POOF");
-    for (i = 0; i < llGetListLength(gMarkerKeys); i++)
-        llRegionSayTo(llList2Key(gMarkerKeys, i), gDialogCh, "POOF");
-    gTokens = []; gDieK1 = NULL_KEY; gDieK2 = NULL_KEY; gMarkerKeys = [];
+    sendR("DICEROLL|" + (string)gDie1 + "|" + (string)gDie2);
 }
 
 integer spend(integer pRow, integer amt) {
@@ -505,8 +389,8 @@ beginTurn() {
         tell(pid, "Your turn. Touch the board and choose Roll.");
     if (gInGame) {
         if (TURN_TIMEOUT > 0) gTurnTick = TURN_TIMEOUT;
-        llSetTimerEvent(1.0);   // heartbeat: drives turn timeout AND the
-                                // temp-object refresh clock
+        llSetTimerEvent(1.0);   // heartbeat: drives the turn timeout and
+                                // the pending-action pump
     }
     saveState();
 }
@@ -533,7 +417,7 @@ endGame() {
         whisper("Game over! " + llList2String(gPlayers, winner+1) + " wins!");
     gInGame = FALSE;
     llLinksetDataWrite("ingame", "0");
-    clearTemps();               // sweep dice, pebbles and markers
+    sendR("POOFALL");           // renderer sweeps dice, pebbles and markers
     llSetTimerEvent(0.0);
     whisper("Touch the board to start a new game.");
 }
@@ -574,19 +458,19 @@ applyCard(integer pRow, string eff) {
         whisper(llList2String(gPlayers,pRow+1) + " collects L$" + (string)arg + ".");
     } else if (verb == "got") { // goto
         gPlayers = llListReplaceList(gPlayers, [arg], pRow+3, pRow+3);
-        moveToken(pid, arg);
+        moveTokenCmd(pRow, arg);
         saveState();
         queueLand(pRow, arg);
         return;
     } else if (verb == "jai") {
         gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-        moveToken(pid, 20);
+        moveTokenCmd(pRow, 20);
         whisper("Sent to the Cornfield!");
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
         if (sp < 0) sp += 40;
         gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
-        moveToken(pid, sp);
+        moveTokenCmd(pRow, sp);
         saveState();
         queueLand(pRow, sp);
         return;
@@ -597,7 +481,7 @@ applyCard(integer pRow, string eff) {
             integer cand = (sp + k) % 40;
             if (deedInt(cand, 1) == T_RAIL) {
                 gPlayers = llListReplaceList(gPlayers, [cand], pRow+3, pRow+3);
-                moveToken(pid, cand);
+                moveTokenCmd(pRow, cand);
                 saveState();
                 queueLand(pRow, cand);
                 k = 41;
@@ -632,7 +516,7 @@ landOn(integer pRow, integer space, integer roll) {
     }
     if (type == T_GOTOJAIL) {
         gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-        moveToken(pid, 20);
+        moveTokenCmd(pRow, 20);
         whisper("Go directly to the Cornfield!");
         saveState(); endTurn(); return;
     }
@@ -687,7 +571,7 @@ doRoll(integer pRow) {
         if (gDoublesCount >= 3) {
             whisper("Three doubles in a row, straight to the Cornfield!");
             gPlayers = llListReplaceList(gPlayers, [20, JAIL_TURNS], pRow+3, pRow+4);
-            moveToken(pid, 20);
+            moveTokenCmd(pRow, 20);
             gDoublesCount = 0;
             saveState(); endTurn(); return;
         }
@@ -701,7 +585,7 @@ doRoll(integer pRow) {
                 (string)GO_SALARY + ".");
     }
     gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
-    moveToken(pid, sp);
+    moveTokenCmd(pRow, sp);
     landOn(pRow, sp, d1 + d2);
     saveState();
 }
@@ -765,7 +649,7 @@ buildHouse(integer pRow, integer space) {
     setHouses(space, h + 1);
     whisper(llList2String(gPlayers, pRow+1) + " builds on " +
             deedName(space) + " for L$" + (string)cost + ".");
-    rezMarkers();
+    sendR("MARKERS|" + llDumpList2String(gHouses, ","));
     saveState();
 }
 
@@ -780,10 +664,14 @@ startGame() {
     whisper("The game begins! Everyone starts on GO with L$" +
             (string)START_MONEY + ".");
     integer i;
-    for (i = 0; i < llGetListLength(gPlayers); i += 6)
-        rezPebble(i);
-    reDice();
-    gTempStamp = llGetUnixTime();
+    integer space;
+    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
+        space = llList2Integer(gPlayers, i+3);
+        sendR("PEBBLE|" + (string)(i/6) + "|" + (string)space + "|" +
+              (string)slotOnSpace(space, llList2Key(gPlayers, i)));
+    }
+    sendR("DICESHOW|" + (string)gDie1 + "|" + (string)gDie2);
+    sendR("RSTART");
     gCur = 0;
     beginTurn();
 }
@@ -806,7 +694,7 @@ saveCalPoint(vector point) {
     gCalIdx++;
     if (gCalIdx >= 40) {
         gCalibrating = FALSE;
-        loadCoords();
+        sendR("RELOAD");
         llOwnerSay("Calibration complete. Tokens, houses and hotels now " +
                    "render on the art.");
     }
@@ -830,8 +718,7 @@ ownerDump() {
                    (string)(llGetListLength(gHouses)/2) + ".");
     else
         llOwnerSay("No game running. Seated: " + (string)playerCount() + ".");
-    llOwnerSay("Coords: " + (string)llGetListLength(gCoord) + "/40. " +
-               "Free memory: " + (string)llGetFreeMemory() + " bytes.");
+    llOwnerSay("Free memory: " + (string)llGetFreeMemory() + " bytes.");
 }
 
 // ---------- boot (waits for the Board Data script's tables) ------------------
@@ -846,9 +733,7 @@ tryBoot() {
     integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
     gDialogCh = -(h % 1000000000) - 1;
     findDecks();
-    loadCoords();
     loadState();
-    gTempStamp = llGetUnixTime();
     // the game rezzes these from inventory; warn early if missing
     if (llGetInventoryType("Die") != INVENTORY_OBJECT)
         llOwnerSay("WARNING: inventory object \"Die\" (die script " +
@@ -864,15 +749,10 @@ tryBoot() {
     gListener = llListen(gDialogCh, "", NULL_KEY, "");
     llListenControl(gListener, FALSE);
     llListen(gAdminCh, "", llGetOwner(), "");
-    // resume a persisted game: re-rez temps for every living player
+    // resume a persisted game: renderer re-renders every temp object
     if (gInGame) {
-        integer i;
         whisper("Resuming game in progress.");
-        rezMarkers();
-        for (i = 0; i < llGetListLength(gPlayers); i += 6)
-            if (llList2Integer(gPlayers, i+5) != 0) rezPebble(i);
-        reDice();
-        gTempStamp = llGetUnixTime();
+        resendRenders();
         beginTurn();
     }
     // the boot poll timer stops here; the game re-arms it when needed
@@ -900,35 +780,9 @@ default {
         // re-find the deck buttons if the linkset is edited in place
         if (c & CHANGED_LINK) findDecks();
     }
-    // bind freshly rezzed temp objects, in rez order (gRezQueue tags)
-    object_rez(key id) {
-        string tag = llList2String(gRezQueue, 0);
-        gRezQueue = llDeleteSubList(gRezQueue, 0, 0);
-        if (tag == "die1") {
-            gDieK1 = id;
-            // refresh path: restore the last face without a tumble
-            if (gDie1 >= 1) llRegionSayTo(id, gDialogCh,
-                "FACE|" + (string)gDie1);
-        } else if (tag == "die2") {
-            gDieK2 = id;
-            if (gDie2 >= 1) llRegionSayTo(id, gDialogCh,
-                "FACE|" + (string)gDie2);
-        } else if (llSubStringIndex(tag, "seat") == 0) {
-            integer slot = (integer)llDeleteSubString(tag, 0, 3);
-            while (llGetListLength(gTokens) <= slot) gTokens += [NULL_KEY];
-            gTokens = llListReplaceList(gTokens, [id], slot, slot);
-            if (slot < llGetListLength(gSeatColors))
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)llList2Vector(gSeatColors, slot));
-        } else if (tag == "house" || tag == "hotel") {
-            gMarkerKeys += [id];
-            if (tag == "house")
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)HOUSE_COLOR);
-            else
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)HOTEL_COLOR);
-        }
+    // the renderer asks for a full re-render after its own reset
+    link_message(integer src, integer num, string str, key id) {
+        if (num == 7402 && gBooted && gInGame) resendRenders();
     }
     listen(integer ch, string name, key id, string msg) {
         // ---- owner admin channel: say "menu" on channel 1 ----
@@ -960,8 +814,8 @@ default {
             }
             return;
         }
-        // object chatter is ignored: rezzed objects never speak, binding
-        // happens in object_rez
+        // object chatter is ignored: rezzed objects never speak, the
+        // renderer binds them through object_rez in its own script
         if (llGetAgentSize(id) == ZERO_VECTOR) return;
         // ---- avatar dialogs ----
         integer pRow = findPlayer(id);
@@ -1084,9 +938,6 @@ default {
             if (deedRow(39) != "") tryBoot();
             return;
         }
-        // temp objects only live ~60s; rebuild them from state on a cycle
-        if (gInGame && llGetUnixTime() - gTempStamp >= TEMP_REFRESH_S)
-            refreshTemps();
         // pending-action pump: dispatches queued landings and card draws
         if (gPend != PEND_NONE) {
             integer pend = gPend;
@@ -1095,6 +946,7 @@ default {
             gPend = PEND_NONE;
             llSetTimerEvent(0.0);
             // keep the 1s heartbeat while the game is running
+            // (turn timeout and pump; the renderer keeps its own clock)
             if (gInGame) llSetTimerEvent(1.0);
             if (pend == PEND_LAND) landOn(row, space, 0);
             else if (pend == PEND_CHANCE)
