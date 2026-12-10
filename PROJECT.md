@@ -6,11 +6,11 @@ Everything needed to understand, rebuild and extend the board. The README covers
 
 The board is a 3-prim linkset:
 
-- Root prim: the board slab (1 x 1 x 0.01 m), carries four scripts: "Board Code" (the engine), "Board Data" (the table seeder), "Board Renderer" (the display layer) and "Board UI" (all input and output), plus all inventory.
+- Root prim: the board slab (1 x 1 x 0.01 m), carries three scripts: "Board Code" (the engine), "Board Data" (the table seeder AND the whole interaction layer), and "Board Renderer" (the display layer), plus all inventory.
 - "Chance Cards" prim: standing card stack on the board. Name must contain "Chance" (case-insensitive).
 - "Community Chest Cards" prim: same, name must contain "Chest".
 
-The two deck prims are the only physical buttons. Landing on a card space does not auto-draw: the engine prompts the player and the draw happens when that player touches the matching deck prim. All touches on the linkset pass to the root, where the Board UI script relays them to the engine as TOUCH events; the UI itself consumes only calibration touches.
+The two deck prims are the only physical buttons. Landing on a card space does not auto-draw: the engine prompts the player and the draw happens when that player touches the matching deck prim. All touches on the linkset pass to the root, where the Board Data script relays them to the engine as TOUCH events; it consumes only calibration touches itself.
 
 Three objects live in the root inventory (names exact): "Die", "Player Pebble", "Marker". None of them are linked prims. The renderer temp-rezzes them while a game runs and rebuilds them on a cycle, so they never count against the parcel prim limit.
 
@@ -20,15 +20,15 @@ On state_entry (fresh compile, script reset, or rez):
 
 1. Print MEM boot: the free-memory baseline, the compiled script's budget before any work.
 2. If the linkset data key deed39 exists, boot immediately; otherwise print "Waiting for the Board Data script" and poll every 0.5 s (the timer handler retries and boots when the tables appear).
-3. tryBoot(): findDecks() locates the two deck prims by name substring (re-runs on CHANGED_LINK), loadState() restores a persisted game, inventory warnings fire if Die / Player Pebble / Marker are missing, a game in progress resumes (resendRenders() tells the renderer to rebuild dice, pebbles and markers; the turn restarts), the state mirror is pushed to the UI (SYNC), the ready whisper prints through the UI, MEM ready prints. The engine never listens: the Board UI script owns both channels.
+3. tryBoot(): findDecks() locates the two deck prims by name substring (re-runs on CHANGED_LINK), loadState() restores a persisted game, inventory warnings fire if Die / Player Pebble / Marker are missing, a game in progress resumes (resendRenders() tells the renderer to rebuild dice, pebbles and markers; the turn restarts), the state mirror is pushed to the UI (SYNC), the ready whisper prints through the UI, MEM ready prints. The engine never listens: the Board Data script owns both channels.
 
-## The four-script architecture (v0.5.0)
+## The three-script architecture (engine v0.5.0, data+UI v0.2)
 
-Each LSL script gets 64 KB total for bytecode, stack and heap. Three rounds of Stack-Heap Collision forced three splits:
+Each LSL script gets 64 KB total for bytecode, stack and heap. Three rounds of Stack-Heap Collision forced the splits:
 
 - v0.4.0: the tables moved out. Mono lists charge 18 bytes plus 2 per character for each string element, so the parsed 160-entry deed table alone was roughly 7 KB of heap, and all table literals live in the compiled bytecode forever. The "Board Data" script now seeds the tables into linkset data (region-side key/value store, 128 KiB per linkset, no script memory cost) at every boot, idempotently: deed0 through deed39 ("Name|type|price|group" per space), chance / chest (CSV decks), coords (the 40-vector capture, written ONLY when the key is empty so a live calibration is never clobbered). The engine reads one row on demand through deedRow / deedName / deedInt with llLinksetDataRead, which is synchronous: no request/response protocol, no races.
 - v0.4.1: the rendering layer moved out. Even with zero table literals the engine still collided at save (no MEM line ever printed, so the compiled code alone was at the ceiling). The "Board Renderer" script now owns everything visual; the engine keeps every game decision.
-- v0.5.0: the UI layer moved out. Even with the renderer gone the engine still collided at save. The "Board UI" script now owns both listens (the per-window dialog channel and the owner admin channel), every llDialog window, all narration (whisper, instant message, owner say), the touch relay, the whole calibration capture and the Dump State formatting. The engine keeps the game rules, state and validation.
+- v0.5.0: the UI layer moved out. Even with the renderer gone the engine still collided at save. The interaction layer (both listens, every llDialog window, all narration, the touch relay, the whole calibration capture and the Dump State formatting) moved into the Board Data script: the seed runs in one pass and then has almost its whole 64 KB budget idle, so the UI code fits there for free. The board stays at three root-prim scripts. The engine keeps the game rules, state and validation.
 
 Engine to renderer, one line per command over llMessageLinked num 7401, pipe-separated:
 
@@ -39,7 +39,7 @@ Engine to renderer, one line per command over llMessageLinked num 7401, pipe-sep
 - MARKERS|space,count,...: full marker render, replaces all markers (also fixes the old duplicate-marker bug)
 - RSTART: game on; arm the renderer's 45 s refresh cycle
 - POOFALL: game over; remove everything, stop the cycle
-- RELOAD: re-read the coords linkset data (after recalibration)
+- RELOAD: re-read the coords linkset data (after recalibration; the Board Data script also sends this directly after its calibration capture)
 
 Renderer to engine, num 7402: on its own state_entry the renderer asks for a re-render; if a game is running the engine answers with the full command set. That covers any reset order: whichever script resets first, the display rebuilds.
 
@@ -59,13 +59,15 @@ UI to engine, num 7404:
 - ADM|msg: the owner said a word on channel 1
 - EV|sem|key|arg: an interpreted press. Semantics: START, ROLL, STATUS, BUY, PASS, JAILPAY, JAILROLL, BUILD|space, OMEM|button-text
 - TOUCH|link|key|pos: raw touch relay (pos as text; commas, no pipes)
-- SYNCQ: the UI booted or reset; the engine answers with SYNC
+- SYNCQ: the Board Data script booted or reset; the engine answers with SYNC
 
-The UI builds the main, jail and build windows itself: the build scan reads deed0..deed39, "own" and "houses" from linkset data and replicates the engine's rules (properties only, full color group owned, fewer than 5 houses). The engine re-validates every event anyway: a forged or stale press hits the turn gate ("It is not your turn") or the owner check. The dialog channel formula is identical in the UI and renderer scripts (object key hash, masked negative and nonzero), so the die, pebble and marker OBJECT scripts are unchanged.
+Boot order between engine and Board Data script is race-free: the seed runs first in its state_entry, then the listens open, then SYNCQ goes out. If the Board Data script wins the race, the engine drops the SYNCQ while unbooted and its own SYNC push at tryBoot covers the mirror. If the engine wins, its SYNC is missed until the listens open and the SYNCQ sent right after seeding asks for it again.
+
+The UI code builds the main, jail and build windows itself: the build scan reads deed0..deed39, "own" and "houses" from linkset data and replicates the engine's rules (properties only, full color group owned, fewer than 5 houses). The engine re-validates every event anyway: a forged or stale press hits the turn gate ("It is not your turn") or the owner check. The dialog channel formula is identical in the Board Data and renderer scripts (object key hash, masked negative and nonzero), so the die, pebble and marker OBJECT scripts are unchanged.
 
 ## Turn flow
 
-- Anyone touches the board while no game runs: the UI relays the touch, the engine seats the player (up to 4 players, key, name, money, space, jail turns, alive flag) and pushes SYNC. At 2+ seated players the most recent toucher gets a Start/Wait dialog.
+- Anyone touches the board while no game runs: the Board Data script relays the touch, the engine seats the player (up to 4 players, key, name, money, space, jail turns, alive flag) and pushes SYNC. At 2+ seated players the most recent toucher gets a Start/Wait dialog.
 - On the player's turn, a board touch makes the engine send MMAIN; the UI opens the main menu: Roll, Build, Status (jail options replace Roll while jailed).
 - Roll: two dice values (engine-side llFrand), sent to the renderer as DICEROLL, which tumbles the temp die objects (DIE|value) or restores a face instantly (FACE|value). Three doubles in a row sends the player to the Cornfield. Passing GO pays the salary. The token move goes out as MOVE.
 - Landing is resolved by type: property/rail/utility purchase dialog or rent payment, tax, cards (deck touch), corners, Go To Cornfield.
@@ -102,7 +104,7 @@ The region sweeps temp-on-rez prims roughly 60 s after rez. While a game runs (R
 
 Binding uses object_rez plus a queue of tags (die1, die2, seatN, house, hotel) popped in rez order; no name lookups. Inventory guards keep the queue in sync when objects are missing. The pebble offset PEBBLE_DZ = -0.00012 sits the half-sphere flush on the board surface (measured: board root z 59.10484, flush pebble 59.10972). Seat colors: red, blue, green, amber. Markers are one 2-prim object for houses and hotels, tinted at bind: HOUSE_COLOR dark green <0.05, 0.3, 0.1>, HOTEL_COLOR dark red <0.45, 0.05, 0.05>. Because the marker is a linkset, its script uses LINK_SET forms (llSetLinkPrimitiveParamsFast, llSetLinkColor) so the child prim is temp-flagged and tinted too.
 
-The renderer computes the same dialog channel as the UI script (same object key, same formula), so the die, pebble and marker OBJECT scripts are unchanged. Message protocol on the dialog channel: DIE|value, FACE|value, MOVE|position, COLOR|vector, POOF. TEXT| is agreed for a future floating-text money display on the pebbles.
+The renderer computes the same dialog channel as the Board Data script (same object key, same formula), so the die, pebble and marker OBJECT scripts are unchanged. Message protocol on the dialog channel: DIE|value, FACE|value, MOVE|position, COLOR|vector, POOF. TEXT| is agreed for a future floating-text money display on the pebbles.
 
 ## Persistence
 
@@ -114,7 +116,7 @@ Linkset data (region-side, survives reset and restart):
 - coords: 40 calibrated space centers
 - deed0..deed39, chance, chest: the game tables (owned by the Board Data script)
 
-Calibration: the owner menu Calibrate (or the text command) makes the engine send CALSTART; the UI script then records 40 root-relative offsets from owner touches on the board face and writes them straight into the "coords" key; they override the seeded capture. When the 40th point is saved the UI sends RELOAD to the renderer so it picks up the new coords without a script reset. The probe dev tool can do the same capture.
+Calibration: the owner menu Calibrate (or the text command) makes the engine send CALSTART; the Board Data script then records 40 root-relative offsets from owner touches on the board face and writes them straight into the "coords" key; they override the seeded capture. When the 40th point is saved it sends RELOAD to the renderer so it picks up the new coords without a script reset. The probe dev tool can do the same capture.
 
 Owner menu (say "menu" on channel 1): Free Memory, Dump State (players, money, turn, ownership, free memory), Dice Test, Calibrate, End Game, Reset (wipes the game keys only; the table keys stay). Text commands: menu, calibrate, reset. Typing a button's text (like "Dice Test") on channel 1 no longer does anything: button actions arrive only through the dialog now.
 
@@ -171,7 +173,7 @@ Cells marked ? are still awaiting an in-world eye-check on the board art: the pi
 - v0.3.1 and v0.3.2 died at save with Stack-Heap Collision: the engine over budget with tables compiled in and parsed at boot.
 - v0.4.0 moved the tables to linkset data. The engine still collided at save: no MEM boot line ever printed, meaning the compiled code (game logic plus the entire rendering layer) was at the ceiling by itself.
 - v0.4.1 moved the rendering layer into the "Board Renderer" script. Still collided at save.
-- v0.5.0 moved the whole interaction layer into the "Board UI" script. The engine now compiles with rules and state only. Compiled-input proxy: v0.4.0 ~35 KB, v0.4.1 ~30.6 KB, v0.5.0 ~27.2 KB (code plus string-literal characters).
+- v0.5.0 moved the whole interaction layer out of the engine. It first lived in a fourth script, then merged into the Board Data script (v0.2), which seeds in one pass and then has nearly its whole budget idle. The engine now compiles with rules and state only. Compiled-input proxy: v0.4.0 ~35 KB, v0.4.1 ~30.6 KB, v0.5.0 ~27.2 KB (code plus string-literal characters, engine only). The merged data+UI script is ~17 KB of the same proxy against its own 64 KB.
 - Checkpoints: MEM boot prints in state_entry before anything else; MEM ready prints at the end of tryBoot. Read both after the first successful boot; the owner menu Free Memory button tracks it afterwards.
 - Linkset data reads are synchronous (llLinksetDataRead) and fast (reported thousands per second), so on-demand row reads have no protocol cost. The mobile workflow cannot create notecards inside prim contents, which is why the seed is a script and not a notecard.
 - The engine is near its architecture floor now: what remains is core rules (turn flow, rent, cards), persistence and the pump. If v0.5.0 still collides, the remaining levers are an async rules-script (engine as state server, decisions computed elsewhere) or feature cuts, not another layer split.
@@ -197,7 +199,8 @@ Cells marked ? are still awaiting an in-world eye-check on the board art: the pi
 
 ## Version history
 
-- v0.5.0: UI layer split into the new "Board UI" script (own 64 KB budget). The UI owns both listens, every dialog window, all narration, the touch relay, the calibration capture and the Dump State formatting; it builds menus from linkset data plus the engine's SYNC mirror and sends semantic events back (EV|START / ROLL / STATUS / BUY / PASS / JAILPAY / JAILROLL / BUILD / OMEM, nums 7403 engine->UI, 7404 UI->engine). The engine validates every event; startGame gained a stale-press guard. Typed owner-menu button text on channel 1 no longer triggers actions (dialog presses only).
+- Board Data v0.2: the UI layer (written in engine v0.5.0) merged into the Board Data script, restoring the three-script layout. One script now seeds the tables and owns both listens, every dialog window, all narration, the touch relay, the calibration capture and the Dump State formatting. state_entry order: seed, open listens, SYNCQ. The engine is unchanged (v0.5.0), protocol 7403/7404 unchanged.
+- v0.5.0: UI layer split out of the engine. The UI owns both listens, every dialog window, all narration, the touch relay, the calibration capture and the Dump State formatting; it builds menus from linkset data plus the engine's SYNC mirror and sends semantic events back (EV|START / ROLL / STATUS / BUY / PASS / JAILPAY / JAILROLL / BUILD / OMEM). The engine validates every event; startGame gained a stale-press guard. Typed owner-menu button text on channel 1 no longer triggers actions (dialog presses only).
 - v0.4.1: rendering layer split into the new "Board Renderer" script (own 64 KB budget). Engine keeps game logic and sends PEBBLE / MOVE / DICEROLL / DICESHOW / MARKERS / RSTART / POOFALL / RELOAD commands (num 7401); the renderer re-renders on request (num 7402). Coordinate math, rez queues, binding, refresh cycle and all display tunables (seat colors, dice offsets, PEBBLE_DZ, house/hotel colors) moved with it. MARKERS full-replace also fixed the duplicate-marker bug.
 - v0.4.0: the tables moved to linkset data; new "Board Data" seed script; deed readers (deedRow/deedName/deedInt); boot waits for the seed; coordinate literal removed from the engine (the data script seeds the capture into "coords" only when empty); MEM checkpoints kept (boot + ready).
 - v0.3.2: free-memory checkpoints; coordinate store merged into one list (no duplicate copy at startup).

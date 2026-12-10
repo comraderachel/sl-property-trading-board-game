@@ -1,21 +1,59 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - DATA SCRIPT  v0.1
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.2
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
-// "Board Code" (suggested script name: "Board Data").
+// "Board Code" (suggested script name: "Board Data"). This ONE script does
+// two jobs, so the whole board stays at THREE scripts:
+//   1. DATA: it seeds the game tables into linkset data at every boot.
+//   2. UI: it owns every piece of resident-facing input and output.
 //
-// WHY THIS EXISTS: the engine script kept dying with Stack-Heap Collision
-// because its 64 KB Mono budget had to hold the game logic AND the tables.
-// Linkset data is region-side storage (128 KiB per linkset) that does NOT
-// count against any script's memory. This script owns the tables and seeds
-// them into linkset data at every boot; the engine reads rows on demand.
+// WHY THE UI LIVES HERE: the engine script kept dying with Stack-Heap
+// Collision because its 64 KB Mono budget had to hold the game logic AND
+// the whole chat/dialog interaction layer. This script seeds its tables
+// in one pass and then has almost its whole budget idle, so the UI layer
+// (which needs roughly the same amount of code as the seed) moves in here
+// for free:
+//   - the dialog channel listen (armed only while a window is open, one
+//     press per window) and the owner admin channel (channel 1)
+//   - all llDialog windows: it builds the player menus itself from
+//     linkset data (deeds, ownership, houses) plus the engine's state
+//     mirror, and interprets each press into a semantic event
+//   - all narration (whisper, instant message, owner say)
+//   - the owner "Dump State" formatting
+//   - the touch relay and the whole calibration capture
+// The engine keeps every game decision and validates every event.
 //
-// KEYS WRITTEN (all idempotent, safe to reset anytime):
+// KEYS WRITTEN by the seed (all idempotent, safe to reset anytime):
 //   deed0 .. deed39   "Name|type|price|group"  one key per board space
 //   chance            the Chance deck CSV, cards "text|effect" comma-joined
 //   chest             the Community Chest deck CSV
 //   coords            the 40-space capture blob, ONLY written when the key
 //                     is empty, so a live calibration is NEVER clobbered
+//
+// Commands FROM the engine (llMessageLinked num 7403, pipe-separated):
+//   SAY|text                  whisper the text on channel 0
+//   TELL|key|text             instant-message one agent
+//   OWNSAY|text               llOwnerSay to the owner
+//   DLG|ctx|key|text|btn;btn  engine window: join, buy, owner menu
+//   MMAIN|key|money|jail      open the player's main or jail window
+//   SYNC|players|cur|ingame   state mirror (players CSV, turn, flag)
+//   CALSTART                  run the calibration capture
+//   DUMP|players|own|houses|cur|ingame|mem
+//                             print the owner state summary
+//
+// Events TO the engine (num 7404):
+//   ADM|msg                   owner said a word on the admin channel
+//   EV|sem|key|arg            interpreted press: START, ROLL, STATUS,
+//                             BUY, PASS, JAILPAY, JAILROLL, BUILD|sp,
+//                             OMEM|button-text
+//   TOUCH|link|key|<pos>      raw touch (pos text: commas, no pipes)
+//   SYNCQ                     engine answers with SYNC
+//
+// BOOT ORDER: the seed runs first; whichever way the race with the
+// engine goes, the state mirror converges. If this script finishes first,
+// its SYNCQ is dropped by a not-yet-booted engine and the engine's own
+// SYNC push at tryBoot covers it. If the engine boots first, its SYNC is
+// missed until this script's listens open, and the SYNCQ sent right after
+// seeding asks for it again.
 //
 // Type codes match the engine: T_PROP 0, T_RAIL 1, T_UTIL 2, T_CHANCE 3,
 // T_CHEST 4, T_TAX 5, T_GO 6, T_JAIL 7, T_GOTOJAIL 8, T_PARK 9.
@@ -91,13 +129,14 @@ seed() {
     chest += "Deadhead teleports cost you. Pay L$50|pay50,";
     chest += "Linden Bell dividend. Collect L$25|get25,";
     chest += "Your rental box paid out. Collect L$75|get75,";
-    chest += "You mowed the community field. Collect L$30|get30";
+    chest += "You mowed the community field. Pay L$30|pay30";
     llLinksetDataWrite("chest", chest);
 
     // ---- coordinate fallback: only when never calibrated -------------------
     // The 2026-12-10 probe capture (board 0.6x0.6) scaled by 5/3 for the
     // 1x1x0.01 resize. A live calibration in "coords" always wins; this
-    // blob is only written when the key is empty.
+    // blob is only written when the key is empty. The calibration capture
+    // below is the one thing allowed to clear the key first.
     if (llLinksetDataRead("coords") == "") {
         string c = "<0.41010,-0.40795,0.00500>;";
         c += "<0.30917,-0.42068,0.00500>;";
@@ -148,10 +187,292 @@ seed() {
                "calibration kept.");
 }
 
+// ---------- UI tunables -----------------------------------------------------
+integer gAdminCh = 1;   // owner-only admin channel; say "menu"
+
+// ---------- UI runtime state ------------------------------------------------
+integer gDialogCh;        // dialog channel from the object key
+integer gDlgLsn = -1;      // dialog listen: armed per window, one press
+integer gAdmLsn = -1;      // admin listen: always on, owner only
+string  gCtx = "";         // which window is open (UI-side context)
+string  gPlCsv = "";       // players mirror from SYNC
+integer gCur = 0;          // current player row mirror
+integer gInGame = 0;      // game-running mirror
+integer gCalOn = FALSE;    // calibration capture running
+integer gCalIdx = 0;       // calibration points recorded
+list    gBuildNames;       // build window buttons (deed names)
+list    gBuildIdx;         // matching space numbers
+
+// ---------- UI helpers (defined before first use) ---------------------------
+sendE(string cmd) {
+    llMessageLinked(LINK_THIS, 7404, cmd, "");
+}
+// rejoin message fields from index a on, restoring any "|" that the
+// text itself contained
+string tail(list f, integer a) {
+    return llDumpList2String(llList2List(f, a, -1), "|");
+}
+// count non-empty rows in a CSV that the engine wrote ("a,b;a,b;")
+integer nRows(string csv) {
+    list rows = llParseString2List(csv, [";"], []);
+    integer n = 0;
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++)
+        if (llList2String(rows, i) != "") n++;
+    return n;
+}
+// deed row i from linkset data: [name, type, price, group]
+list deedRow(integer i) {
+    return llParseString2List(llLinksetDataRead("deed" + (string)i),
+                               ["|"], []);
+}
+// a field of one player row in the mirror (by key); "" if absent
+string plField(key id, integer f) {
+    list rows = llParseString2List(gPlCsv, [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list r = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(r) == 6 && (key)llList2String(r, 0) == id)
+            return llList2String(r, f);
+    }
+    return "";
+}
+// row index of a player in the mirror; -1 if absent
+integer rowOfKey(key id) {
+    list rows = llParseString2List(gPlCsv, [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list r = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(r) == 6 && (key)llList2String(r, 0) == id)
+            return i;
+    }
+    return -1;
+}
+// value of a (space, value) CSV pair list, -1 if the space is absent
+integer pairVal(string csv, integer space) {
+    list rows = llParseString2List(csv, [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list r = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(r) == 2 && llList2Integer(r, 0) == space)
+            return llList2Integer(r, 1);
+    }
+    return -1;
+}
+// arm the listen and show a window
+showWin(key id, string text, list btns) {
+    llListenControl(gDlgLsn, TRUE);
+    llDialog(id, text, btns, gDialogCh);
+}
+// the player's main window; jailed players get the jail window instead
+mainWin(key id, integer money, integer jail) {
+    if (jail > 0) {
+        gCtx = "jail";
+        showWin(id, "In the Cornfield (" + (string)jail +
+                    " turns left).",
+                ["Pay L$50", "Roll for doubles"]);
+        return;
+    }
+    gCtx = "main";
+    showWin(id, "Luskwood Board. Money: L$" + (string)money,
+            ["Roll", "Build", "Status"]);
+}
+// the build window: eligible spaces are full color groups owned by the
+// player with fewer than 5 houses (same rules the engine enforced)
+openBuild(key id) {
+    integer pRow = rowOfKey(id);
+    if (pRow < 0) return;
+    string ownCsv = llLinksetDataRead("own");
+    string hsCsv = llLinksetDataRead("houses");
+    gBuildNames = []; gBuildIdx = [];
+    integer i;
+    for (i = 0; i < 40; i++) {
+        list d = deedRow(i);
+        if (llList2String(d, 1) == "0") {           // property
+            integer grp = (integer)llList2String(d, 3);
+            if (pairVal(ownCsv, i) == pRow && pairVal(hsCsv, i) < 5) {
+                integer gsz = 0;
+                integer pw = 0;
+                integer j;
+                for (j = 0; j < 40; j++) {
+                    list e = deedRow(j);
+                    if (llList2String(e, 1) == "0" &&
+                        (integer)llList2String(e, 3) == grp) {
+                        gsz++;
+                        if (pairVal(ownCsv, j) == pRow) pw++;
+                    }
+                }
+                if (pw == gsz) {
+                    gBuildNames += [llList2String(d, 0)];
+                    gBuildIdx += [i];
+                }
+            }
+        }
+    }
+    if (llGetListLength(gBuildNames) == 0) {
+        llInstantMessage(id, "You have no eligible spaces to build on.");
+        mainWin(id, (integer)plField(id, 2), (integer)plField(id, 4));
+        return;
+    }
+    gCtx = "build";
+    showWin(id, "Build a house where?", gBuildNames);
+}
+// ---------- calibration capture ----------------------------------------------
+calStart() {
+    gCalOn = TRUE;
+    gCalIdx = 0;
+    llLinksetDataWrite("coords", "");
+    llOwnerSay("CALIBRATION: touch each of the 40 spaces in board order, " +
+               "starting at GO. 0/40 recorded.");
+}
+calPoint(vector point) {
+    vector off = (point - llGetRootPosition()) / llGetRootRotation();
+    string s = llLinksetDataRead("coords");
+    if (gCalIdx > 0) s += ";";
+    s += (string)off;
+    llLinksetDataWrite("coords", s);
+    llOwnerSay("Calibrated " + llList2String(deedRow(gCalIdx), 0) +
+               " (" + (string)(gCalIdx+1) + "/40).");
+    gCalIdx++;
+    if (gCalIdx >= 40) {
+        gCalOn = FALSE;
+        llMessageLinked(LINK_THIS, 7401, "RELOAD", "");
+        llOwnerSay("Calibration complete. Tokens, houses and hotels now " +
+                   "render on the art.");
+    }
+}
+// the owner "Dump State" print, formatted here from the raw fields
+dumpPrint(string pl, string own, string hs, string cur,
+          string ing, string mem) {
+    string s = "Players:";
+    list rows = llParseString2List(pl, [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list r = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(r) == 6) {
+            s += " " + llList2String(r, 1) + " L$" + llList2String(r, 2);
+            if (llList2String(r, 5) == "0") s += " (out)";
+            s += ";";
+        }
+    }
+    llOwnerSay(s);
+    if (ing == "1") {
+        list r = llParseString2List(
+            llList2String(llParseString2List(pl, [";"], []),
+                          (integer)cur), [","], []);
+        llOwnerSay("In game. Turn: " + llList2String(r, 1) +
+                   ". Owned spaces: " + (string)nRows(own) +
+                   ", houses: " + (string)nRows(hs) + ".");
+    } else
+        llOwnerSay("No game running. Seated: " + (string)nRows(pl) + ".");
+    llOwnerSay("Free memory: " + mem + " bytes.");
+}
+
+// ---------- command parser ---------------------------------------------------
+handleCmd(string cmd) {
+    list f = llParseString2List(cmd, ["|"], []);
+    string verb = llList2String(f, 0);
+    if (verb == "SAY") { llWhisper(0, tail(f, 1)); return; }
+    if (verb == "TELL") {
+        key av = (key)llList2String(f, 1);
+        if (av != NULL_KEY) llInstantMessage(av, tail(f, 2));
+        return;
+    }
+    if (verb == "OWNSAY") { llOwnerSay(tail(f, 1)); return; }
+    if (verb == "DLG") {
+        gCtx = llList2String(f, 1);
+        showWin((key)llList2String(f, 2), llList2String(f, 3),
+                llParseString2List(llList2String(f, 4), [";"], []));
+        return;
+    }
+    if (verb == "MMAIN") {
+        mainWin((key)llList2String(f, 1),
+                (integer)llList2String(f, 2),
+                (integer)llList2String(f, 3));
+        return;
+    }
+    if (verb == "SYNC") {
+        gPlCsv = llList2String(f, 1);
+        gCur = (integer)llList2String(f, 2);
+        gInGame = (integer)llList2String(f, 3);
+        return;
+    }
+    if (verb == "CALSTART") { calStart(); return; }
+    if (verb == "DUMP")
+        dumpPrint(llList2String(f, 1), llList2String(f, 2),
+                  llList2String(f, 3), llList2String(f, 4),
+                  llList2String(f, 5), llList2String(f, 6));
+}
+// interpret the open window's press into a semantic event
+press(key id, string msg) {
+    if (gCtx == "main") {
+        if (msg == "Roll") sendE("EV|ROLL|" + (string)id + "|");
+        else if (msg == "Build") openBuild(id);
+        else if (msg == "Status") sendE("EV|STATUS|" + (string)id + "|");
+    } else if (gCtx == "jail") {
+        if (msg == "Pay L$50") sendE("EV|JAILPAY|" + (string)id + "|");
+        else if (msg == "Roll for doubles")
+            sendE("EV|JAILROLL|" + (string)id + "|");
+    } else if (gCtx == "build") {
+        integer n = llListFindList(gBuildNames, [msg]);
+        if (n >= 0)
+            sendE("EV|BUILD|" + (string)id + "|" +
+                  (string)llList2Integer(gBuildIdx, n));
+        gBuildNames = []; gBuildIdx = [];
+    } else if (gCtx == "join") {
+        if (msg == "Start") sendE("EV|START|" + (string)id + "|");
+    } else if (gCtx == "buy") {
+        if (msg == "Buy") sendE("EV|BUY|" + (string)id + "|");
+        else if (msg == "Pass") sendE("EV|PASS|" + (string)id + "|");
+    } else if (gCtx == "owner") {
+        sendE("EV|OMEM|" + (string)id + "|" + msg);
+    }
+    gCtx = "";
+}
+
 default {
-    state_entry() { seed(); }
+    state_entry() {
+        // 1. seed the tables (the engine boots as soon as deed39 exists)
+        seed();
+        // 2. open the UI: dialog channel from the object key, masked to
+        // stay negative and nonzero (same formula as the renderer)
+        integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
+        gDialogCh = -(h % 1000000000) - 1;
+        gDlgLsn = llListen(gDialogCh, "", NULL_KEY, "");
+        llListenControl(gDlgLsn, FALSE);
+        gAdmLsn = llListen(gAdminCh, "", llGetOwner(), "");
+        // 3. ask the engine for the state mirror (covers both boot orders)
+        sendE("SYNCQ");
+    }
     on_rez(integer p) { llResetScript(); }
     // reseed on every boot: after a wipe, reset this script (or re-rez the
     // board) and the tables come back. The owner Reset command in the
     // engine deletes only the game keys, never these table keys.
+    link_message(integer sender, integer num, string str, key id) {
+        if (num == 7403) handleCmd(str);
+    }
+    listen(integer ch, string name, key id, string msg) {
+        // owner admin channel: forward every word to the engine
+        if (ch == gAdminCh) { sendE("ADM|" + msg); return; }
+        // dialog channel: ignore object chatter, one press per window
+        if (llGetAgentSize(id) == ZERO_VECTOR) return;
+        llListenControl(gDlgLsn, FALSE);
+        press(id, msg);
+    }
+    // touches pass up to the root from the script-less deck prims;
+    // during calibration the owner's board touches ARE the capture
+    touch_start(integer n) {
+        integer i;
+        for (i = 0; i < n; i++) {
+            key id = llDetectedKey(i);
+            if (gCalOn && id == llGetOwner()) {
+                if (llDetectedLinkNumber(i) == LINK_ROOT)
+                    calPoint(llDetectedTouchPos(i));
+            } else {
+                sendE("TOUCH|" + (string)llDetectedLinkNumber(i) + "|" +
+                      (string)id + "|" +
+                      (string)llDetectedTouchPos(i));
+            }
+        }
+    }
 }
