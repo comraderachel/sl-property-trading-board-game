@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.4.1
+// LUSKWOOD BOARD - GAME ENGINE  v0.5.0
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -30,21 +30,38 @@
 //                           for a house or dark red for a hotel on bind, so
 //                           the object itself can stay neutral
 //
-// ALSO REQUIRED in this same root prim: the scripts "Board Data" and
-// "Board Renderer". Board Data seeds the game tables into LINKSET DATA
-// (region-side storage that does not count against script memory; the
-// 64 KB Mono budget could not hold the tables). Keys: deed0..deed39,
-// chance, chest, coords. Board Renderer owns all rezzed objects: dice,
-// pebbles, markers, the 45 s refresh cycle and object binding. This
-// engine sends it one-line commands over llMessageLinked num 7401
-// (PEBBLE, MOVE, DICEROLL, DICESHOW, MARKERS, RSTART, POOFALL, RELOAD)
-// and answers its num 7402 re-render request after a renderer reset.
+// ALSO REQUIRED in this same root prim: the scripts "Board Data",
+// "Board Renderer" and "Board UI". Each script gets its own 64 KB Mono
+// budget; this engine held all four jobs before and collided at boot.
+//   Board Data     seeds the game tables into LINKSET DATA (region-side
+//                  storage that does not count against script memory).
+//                  Keys: deed0..deed39, chance, chest, coords.
+//   Board Renderer owns all rezzed objects: dice, pebbles, markers,
+//                  the 45 s refresh cycle and object binding.
+//   Board UI       owns every listen, dialog window and piece of chat
+//                  text, builds the player menus from linkset data,
+//                  interprets its own windows into semantic events,
+//                  relays touches and runs the calibration capture.
+// Message numbers (llMessageLinked in the root prim):
+//   num 7401  engine -> renderer  PEBBLE, MOVE, DICEROLL, DICESHOW,
+//                             MARKERS, RSTART, POOFALL, RELOAD
+//   num 7402  renderer -> engine  re-render request after a reset
+//   num 7403  engine -> UI  SAY|text, TELL|key|text, OWNSAY|text,
+//                             DLG|ctx|key|text|btn;btn (engine window),
+//                             MMAIN|key|money|jail (open player menu),
+//                             SYNC|players|cur|ingame (state mirror),
+//                             CALSTART (run calibration), DUMP|fields
+//   num 7404  UI -> engine  ADM|msg (owner channel), EV|sem|key|arg
+//                             (interpreted dialog press), TOUCH|link|
+//                             key|<pos>, SYNCQ (re-send the mirror)
 // The engine reads table rows on demand with llLinksetDataRead and
-// waits at boot until the data is present.
+// waits at boot until the data is present. With the UI script absent
+// the engine still runs, prints MEM boot/MEM ready and plays silently
+// (nobody can join); with the renderer absent the display stays dark.
 //
-// Messaging (per design):
+// Messaging (per design; all of it flows through the Board UI script):
 //   llWhisper   public table narration
-//   llInstantMessage  private messages to one agent (llOwnerSay is owner-only)
+//   llInstantMessage  private messages to one agent
 //   llDialog    player actions/decisions
 //
 // LSL constraints respected: no `continue`, no forward references
@@ -90,17 +107,11 @@ integer G_BROWN = 8;    // brown band (Dance Drink or Die, Morris Sandbox)
 list   gPlayers;       // strided x6: key, name, money, space, jailLeft, alive(1/0)
 integer gCur = 0;      // row index of current player
 integer gInGame = FALSE;
-integer gListener = -1;
-integer gAdminCh = 1;   // owner-only channel; say "menu"
-integer gDialogCh;
 integer gTurnTick = 0;
-key    gDialogTarget = NULL_KEY;   // who the open dialog went to
-string gDialogCtx = "";            // "buy"/"jail"/"main"/"build"
 list   gOwnership;    // spaceIdx|playerRow pairs
 list   gHouses;        // spaceIdx|count pairs
 integer gDie1 = -1; integer gDie2 = -1;  // last dice VALUES (objects: renderer)
 integer gDoublesCount = 0;
-integer gCalibrating = FALSE; integer gCalIdx = 0;
 
 // pending-action pump: breaks the landOn <-> drawCard <-> applyCard cycle
 // that LSL's no-forward-reference rule cannot express directly; the timer
@@ -120,7 +131,7 @@ integer gChanceLink = 0;   // deck prim link numbers (0 = not linked)
 integer gChestLink  = 0;
 
 // ---------- persistence (linkset data survives reset + region restart) ------
-saveState() {
+string playersCsv() {
     string s = "";
     integer i;
     for (i = 0; i < llGetListLength(gPlayers); i += 6) {
@@ -128,7 +139,10 @@ saveState() {
              (string)llList2Integer(gPlayers,i+2) + "," + (string)llList2Integer(gPlayers,i+3) + "," +
              (string)llList2Integer(gPlayers,i+4) + "," + (string)llList2Integer(gPlayers,i+5) + ";";
     }
-    llLinksetDataWrite("players", s);
+    return s;
+}
+saveState() {
+    llLinksetDataWrite("players", playersCsv());
     llLinksetDataWrite("cur", (string)gCur);
     llLinksetDataWrite("ingame", (string)gInGame);
     string o = "";
@@ -266,8 +280,34 @@ integer utilsOwned(integer pRow) {
     return n;
 }
 
-whisper(string m) { llWhisper(0, m); }
-tell(key id, string m) { if (id != NULL_KEY) llInstantMessage(id, m); }
+// ---------- UI bridge (the Board UI script owns all chat/dialog I/O) ---------
+// Every piece of player-facing text, every dialog and every touch goes
+// through the UI script: it holds the listens (dialog channel + owner
+// admin channel), shows the dialogs and relays raw input back as one
+// line commands. This script keeps every decision, including WHICH
+// dialog to show and what each button means.
+// num 7403 = engine to UI, num 7404 = UI to engine.
+sendU(string cmd) {
+    llMessageLinked(LINK_THIS, 7403, cmd, "");
+}
+whisper(string m) { sendU("SAY|" + m); }
+tell(key id, string m) {
+    if (id != NULL_KEY) sendU("TELL|" + (string)id + "|" + m);
+}
+ownSay(string m) { sendU("OWNSAY|" + m); }
+// show a dialog: the UI arms its dialog listen, shows the buttons and
+// interprets the press itself (engine-initiated windows: join, buy,
+// owner menu); ctx tells the UI which window it is
+uDialog(string ctx, key id, string text, list btns) {
+    sendU("DLG|" + ctx + "|" + (string)id + "|" + text + "|" +
+          llDumpList2String(btns, ";"));
+}
+// push a light state mirror to the UI (players, current row, in-game
+// flag): the UI needs it for its build menu and status windows
+sendSync() {
+    sendU("SYNC|" + playersCsv() + "|" + (string)gCur + "|" +
+          (string)gInGame);
+}
 
 // ---------- renderer commands (the Renderer script owns all display) --------
 // One-line commands over llMessageLinked: the renderer rezzes and moves
@@ -363,9 +403,9 @@ findDecks() {
         else if (llSubStringIndex(n, "chest") >= 0) gChestLink = i;
     }
     if (gChanceLink == 0 || gChestLink == 0)
-        llOwnerSay("WARNING: no card deck prims found. Link two prims " +
-                   "named with \"Chance\" and \"Chest\"; card draws fall " +
-                   "back to nothing until then.");
+        ownSay("WARNING: no card deck prims found. Link two prims " +
+                "named with \"Chance\" and \"Chest\"; card draws fall " +
+                "back to nothing until then.");
 }
 string deckNameOf(integer d) {
     if (d == PEND_CHANCE) return "Chance";
@@ -393,6 +433,7 @@ beginTurn() {
                                 // the pending-action pump
     }
     saveState();
+    sendSync();
 }
 endTurn() {
     integer pRow = gCur;
@@ -524,11 +565,9 @@ landOn(integer pRow, integer space, integer roll) {
     integer owner = ownerOf(space);
     if (owner < 0) {
         if (llList2Integer(gPlayers, pRow+2) >= price) {
-            gDialogCtx = "buy"; gDialogTarget = pid;
             tell(pid, nmS + " is for sale for L$" + (string)price + ".");
-            llDialog(pid, "Buy " + nmS + " for L$" + (string)price + "?",
-                     ["Buy", "Pass"], gDialogCh);
-            llListenControl(gListener, TRUE);
+            uDialog("buy", pid, "Buy " + nmS + " for L$" + (string)price + "?",
+                    ["Buy", "Pass"]);
         } else {
             whisper(nm + " cannot afford " + nmS + " and passes.");
             saveState(); endTurn();
@@ -590,46 +629,6 @@ doRoll(integer pRow) {
     saveState();
 }
 
-jailMenu(integer pRow) {
-    key pid = llList2Key(gPlayers, pRow);
-    gDialogCtx = "jail"; gDialogTarget = pid;
-    integer jl = llList2Integer(gPlayers, pRow+4);
-    llDialog(pid, "In the Cornfield (" + (string)jl + " turns left).",
-             ["Pay L$50", "Roll for doubles"], gDialogCh);
-    llListenControl(gListener, TRUE);
-}
-
-mainMenu(integer pRow) {
-    key pid = llList2Key(gPlayers, pRow);
-    gDialogCtx = "main"; gDialogTarget = pid;
-    list btns = ["Roll", "Build", "Status"];
-    if (llList2Integer(gPlayers, pRow+4) > 0) btns = ["Jail options", "Status"];
-    llDialog(pid, "Luskwood Board. Money: L$" +
-             (string)llList2Integer(gPlayers, pRow+2), btns, gDialogCh);
-    llListenControl(gListener, TRUE);
-}
-
-buildMenu(integer pRow) {
-    key pid = llList2Key(gPlayers, pRow);
-    list opts = [];
-    integer i;
-    for (i = 0; i < 40; i++) {
-        if (ownerOf(i) == pRow && deedInt(i, 1) == T_PROP) {
-            integer grp = deedInt(i, 3);
-            if (playerOwnsInGroup(pRow, grp) == groupSize(grp) && housesOn(i) < 5)
-                opts += [deedName(i)];
-        }
-    }
-    if (llGetListLength(opts) == 0) {
-        tell(pid, "You have no eligible spaces to build on.");
-        mainMenu(pRow);
-        return;
-    }
-    gDialogCtx = "build"; gDialogTarget = pid;
-    llDialog(pid, "Build a house where?", opts, gDialogCh);
-    llListenControl(gListener, TRUE);
-}
-
 buildHouse(integer pRow, integer space) {
     key pid = llList2Key(gPlayers, pRow);
     integer h = housesOn(space);
@@ -655,6 +654,7 @@ buildHouse(integer pRow, integer space) {
 
 // start the game: rez one token per seated player, first player's turn
 startGame() {
+    if (gInGame) return;   // a stale Start press cannot re-init a game
     if (playerCount() < MIN_PLAYERS) {
         whisper("Not enough players yet.");
         return;
@@ -676,49 +676,169 @@ startGame() {
     beginTurn();
 }
 
-// ---------- calibration mode ------------------------------------------------
-startCalibration() {
-    gCalibrating = TRUE; gCalIdx = 0;
-    llLinksetDataWrite("coords", "");
-    llOwnerSay("CALIBRATION: touch each of the 40 spaces in board order, " +
-               "starting at GO. 0/40 recorded.");
+// "Dump State": the UI script formats and prints the summary from the
+// persisted linkset data (saveState() refreshes it first); the engine
+// only ships the raw fields
+dumpState() {
+    saveState();
+    sendU("DUMP|" + llLinksetDataRead("players") + "|" +
+          llLinksetDataRead("own") + "|" + llLinksetDataRead("houses") +
+          "|" + llLinksetDataRead("cur") + "|" + (string)gInGame + "|" +
+          (string)llGetFreeMemory());
 }
-saveCalPoint(vector point) {
-    vector off = (point - llGetRootPosition()) / llGetRootRotation();
-    string s = llLinksetDataRead("coords");
-    if (gCalIdx > 0) s += ";";
-    s += (string)off;
-    llLinksetDataWrite("coords", s);
-    llOwnerSay("Calibrated " + deedName(gCalIdx) +
-               " (" + (string)(gCalIdx+1) + "/40).");
-    gCalIdx++;
-    if (gCalIdx >= 40) {
-        gCalibrating = FALSE;
-        sendR("RELOAD");
-        llOwnerSay("Calibration complete. Tokens, houses and hotels now " +
-                   "render on the art.");
-    }
+// owner "Reset": wipes the game-state keys only; the table keys stay
+doReset() {
+    llLinksetDataDelete("players"); llLinksetDataDelete("own");
+    llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
+    llLinksetDataDelete("cur");
+    ownSay("Game state cleared. Resetting script.");
+    llResetScript();
 }
 
-// owner "Dump State" button: one-screen summary of the game state
-ownerDump() {
-    integer i;
-    string s = "Players:";
-    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
-        s += " " + llList2String(gPlayers, i+1) + " L$" +
-             (string)llList2Integer(gPlayers, i+2);
-        if (llList2Integer(gPlayers, i+5) == 0) s += " (out)";
-        s += ";";
+// ---------- UI input handlers (relay targets for num 7404) -------------------
+// The Board UI script forwards every dialog button press, every owner
+// channel word and every touch here; these are the old listen and
+// touch_start bodies minus the LSL plumbing.
+uAdmin(string msg) {
+    if (msg == "menu") {
+        uDialog("owner", llGetOwner(), "Luskwood Board owner menu",
+                ["Free Memory", "Dump State", "Dice Test",
+                 "Calibrate", "End Game", "Reset"]);
+    } else if (msg == "calibrate" || msg == "Calibrate") {
+        sendU("CALSTART");
+    } else if (msg == "reset" || msg == "Reset") {
+        doReset();
     }
-    llOwnerSay(s);
-    if (gInGame)
-        llOwnerSay("In game. Turn: " + llList2String(gPlayers, gCur+1) +
-                   ". Owned spaces: " +
-                   (string)(llGetListLength(gOwnership)/2) + ", houses: " +
-                   (string)(llGetListLength(gHouses)/2) + ".");
-    else
-        llOwnerSay("No game running. Seated: " + (string)playerCount() + ".");
-    llOwnerSay("Free memory: " + (string)llGetFreeMemory() + " bytes.");
+}
+// semantic events from the UI (EV|sem|key|arg): the UI interpreted its
+// own window, the engine validates against live state and decides
+uEvent(key id, string sem, string arg) {
+    if (sem == "START") {
+        if (!gInGame) startGame();
+        return;
+    }
+    if (sem == "OMEM") {
+        if (id != llGetOwner()) return;
+        if (arg == "Free Memory")
+            ownSay("Free script memory: " +
+                   (string)llGetFreeMemory() + " bytes.");
+        else if (arg == "Dump State") dumpState();
+        else if (arg == "Dice Test") {
+            rollDice();
+            whisper("Dice test: " + (string)gDie1 + " + " +
+                    (string)gDie2);
+        } else if (arg == "Calibrate") sendU("CALSTART");
+        else if (arg == "End Game") {
+            if (gInGame) endGame();
+            else ownSay("No game running.");
+        } else if (arg == "Reset") doReset();
+        return;
+    }
+    integer pRow = findPlayer(id);
+    if (pRow < 0 || !gInGame || pRow != gCur) {
+        if (pRow >= 0) tell(id, "It is not your turn.");
+        return;
+    }
+    if (sem == "ROLL") doRoll(pRow);
+    else if (sem == "STATUS") {
+        integer i;
+        string s = "Players:";
+        for (i = 0; i < llGetListLength(gPlayers); i += 6)
+            s += " " + llList2String(gPlayers, i+1) + ": L$" +
+                 (string)llList2Integer(gPlayers, i+2);
+        whisper(s);
+        sendU("MMAIN|" + (string)id + "|" +
+              (string)llList2Integer(gPlayers, pRow+2) + "|" +
+              (string)llList2Integer(gPlayers, pRow+4));
+    }
+    else if (sem == "BUY") {
+        integer space = llList2Integer(gPlayers, pRow+3);
+        integer price = deedInt(space, 2);
+        if (spend(pRow, price)) {
+            gOwnership += [space, pRow];
+            whisper(llList2String(gPlayers, pRow+1) + " buys " +
+                    deedName(space) + "!");
+            saveState(); endTurn();
+        } else { tell(id, "You cannot afford it."); endTurn(); }
+    }
+    else if (sem == "PASS") endTurn();
+    else if (sem == "JAILPAY") {
+        if (spend(pRow, JAIL_FINE)) {
+            gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
+            whisper(llList2String(gPlayers, pRow+1) +
+                    " pays L$50 and leaves the Cornfield.");
+            saveState(); doRoll(pRow);
+        } else tell(id, "Not enough money.");
+    }
+    else if (sem == "JAILROLL") {
+        rollDice();
+        whisper("Jail roll: " + (string)gDie1 + " + " + (string)gDie2);
+        if (gDie1 == gDie2) {
+            gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
+            doRoll(pRow);
+        } else { whisper("No doubles."); saveState(); endTurn(); }
+    }
+    else if (sem == "BUILD") buildHouse(pRow, (integer)arg);
+}
+// touch relay: ln = link number, pos = the touch position as text
+// (the UI runs calibration itself, so this is purely game routing)
+uTouch(integer ln, key id, string pos) {
+    if (gInGame) {
+        integer pRow = findPlayer(id);
+        // the two standing deck prims are the card-draw buttons
+        if (ln == gChanceLink || ln == gChestLink) {
+            integer deck = PEND_CHANCE;
+            if (ln == gChestLink) deck = PEND_CHEST;
+            if (gCardWait == PEND_NONE) {
+                tell(id, "No card to draw right now.");
+            } else if (deck != gCardWait) {
+                tell(id, "The card to draw is from the " +
+                     deckNameOf(gCardWait) + " deck.");
+            } else if (pRow != gCardRow) {
+                tell(id, llList2String(gPlayers, gCardRow+1) +
+                     " draws from that deck.");
+            } else {
+                gCardWait = PEND_NONE;
+                whisper(llList2String(gPlayers, pRow+1) +
+                        " draws from the " + deckNameOf(deck) +
+                        " deck.");
+                drawCard(pRow, deckCsvOf(deck), deckNameOf(deck));
+            }
+            return;
+        }
+        if (pRow < 0) { tell(id, "A game is in progress."); return; }
+        if (llList2Integer(gPlayers, pRow+5) == 0) {
+            tell(id, "You were eliminated.");
+            return;
+        }
+        if (pRow != gCur) { tell(id, "It is not your turn."); return; }
+        // while a draw is pending, the deck prim is the only way on
+        if (gCardWait != PEND_NONE) {
+            tell(id, "Touch the " + deckNameOf(gCardWait) +
+                 " deck to draw your card.");
+            return;
+        }
+        // the UI opens the main (or jail) window; the engine passes
+        // the live money and jail count so the window is never stale
+        sendU("MMAIN|" + (string)id + "|" +
+              (string)llList2Integer(gPlayers, pRow+2) + "|" +
+              (string)llList2Integer(gPlayers, pRow+4));
+    } else {
+        if (findPlayer(id) >= 0) {
+            tell(id, "You are already seated.");
+            return;
+        }
+        if (playerCount() >= MAX_PLAYERS) {
+            tell(id, "Table is full.");
+            return;
+        }
+        gPlayers += [id, llKey2Name(id), START_MONEY, 0, 0, 1];
+        whisper(llKey2Name(id) + " joins the game (" +
+                (string)playerCount() + " seated).");
+        sendSync();
+        if (playerCount() >= MIN_PLAYERS)
+            uDialog("join", id, "Start the game?", ["Start", "Wait"]);
+    }
 }
 
 // ---------- boot (waits for the Board Data script's tables) ------------------
@@ -728,27 +848,22 @@ integer gBooted = FALSE;
 tryBoot() {
     if (gBooted) return;
     gBooted = TRUE;
-    // dialog channel from the object key; masked to stay negative and
-    // nonzero (a raw 0x8-prefixed hex value can overflow to positive)
-    integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
-    gDialogCh = -(h % 1000000000) - 1;
+    // the Board UI script owns the dialog channel (same object-key
+    // formula in its own script); the engine never listens
     findDecks();
     loadState();
     // the game rezzes these from inventory; warn early if missing
     if (llGetInventoryType("Die") != INVENTORY_OBJECT)
-        llOwnerSay("WARNING: inventory object \"Die\" (die script " +
-                   "inside) is missing; dice will not appear.");
+        ownSay("WARNING: inventory object \"Die\" (die script " +
+               "inside) is missing; dice will not appear.");
     if (llGetInventoryType("Player Pebble") != INVENTORY_OBJECT)
-        llOwnerSay("WARNING: inventory object \"Player Pebble\" " +
-                   "(token script inside) is missing; player pieces " +
-                   "will not appear.");
+        ownSay("WARNING: inventory object \"Player Pebble\" " +
+               "(token script inside) is missing; player pieces " +
+               "will not appear.");
     if (llGetInventoryType("Marker") != INVENTORY_OBJECT)
-        llOwnerSay("WARNING: inventory object \"Marker\" (marker " +
-                   "script inside) is missing; builds will not " +
-                   "render.");
-    gListener = llListen(gDialogCh, "", NULL_KEY, "");
-    llListenControl(gListener, FALSE);
-    llListen(gAdminCh, "", llGetOwner(), "");
+        ownSay("WARNING: inventory object \"Marker\" (marker " +
+               "script inside) is missing; builds will not " +
+               "render.");
     // resume a persisted game: renderer re-renders every temp object
     if (gInGame) {
         whisper("Resuming game in progress.");
@@ -757,6 +872,7 @@ tryBoot() {
     }
     // the boot poll timer stops here; the game re-arms it when needed
     if (!gInGame) llSetTimerEvent(0.0);
+    sendSync();
     whisper("Luskwood Board ready. Touch to join. Owner: channel 1, " +
             "say 'menu' for the owner menu.");
     llOwnerSay("MEM ready " + (string)llGetFreeMemory());
@@ -780,156 +896,23 @@ default {
         // re-find the deck buttons if the linkset is edited in place
         if (c & CHANGED_LINK) findDecks();
     }
-    // the renderer asks for a full re-render after its own reset
+    // renderer re-render request (num 7402) and UI input relay (7404)
     link_message(integer src, integer num, string str, key id) {
-        if (num == 7402 && gBooted && gInGame) resendRenders();
-    }
-    listen(integer ch, string name, key id, string msg) {
-        // ---- owner admin channel: say "menu" on channel 1 ----
-        if (ch == gAdminCh) {
-            if (msg == "menu") {
-                llDialog(llGetOwner(), "Luskwood Board owner menu",
-                         ["Free Memory", "Dump State", "Dice Test",
-                          "Calibrate", "End Game", "Reset"], gAdminCh);
-            } else if (msg == "Free Memory") {
-                llOwnerSay("Free script memory: " +
-                           (string)llGetFreeMemory() + " bytes.");
-            } else if (msg == "Dump State") {
-                ownerDump();
-            } else if (msg == "Dice Test") {
-                rollDice();
-                whisper("Dice test: " + (string)gDie1 + " + " +
-                        (string)gDie2);
-            } else if (msg == "Calibrate" || msg == "calibrate") {
-                startCalibration();
-            } else if (msg == "End Game") {
-                if (gInGame) endGame();
-                else llOwnerSay("No game running.");
-            } else if (msg == "Reset" || msg == "reset") {
-                llLinksetDataDelete("players"); llLinksetDataDelete("own");
-                llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
-                llLinksetDataDelete("cur");
-                llOwnerSay("Game state cleared. Resetting script.");
-                llResetScript();
-            }
+        if (num == 7402 && gBooted && gInGame) {
+            resendRenders();
             return;
         }
-        // object chatter is ignored: rezzed objects never speak, the
-        // renderer binds them through object_rez in its own script
-        if (llGetAgentSize(id) == ZERO_VECTOR) return;
-        // ---- avatar dialogs ----
-        integer pRow = findPlayer(id);
-        if (gDialogTarget != id || pRow < 0) {
-            if (pRow >= 0) tell(id, "It is not your turn.");
-            return;
-        }
-        llListenControl(gListener, FALSE);
-        if (gDialogCtx == "join" && msg == "Start") { startGame(); return; }
-        if (!gInGame) return;
-        if (pRow != gCur) { tell(id, "It is not your turn."); return; }
-        if (gDialogCtx == "buy") {
-            if (msg == "Buy") {
-                integer space = llList2Integer(gPlayers, pRow+3);
-                integer price = deedInt(space, 2);
-                if (spend(pRow, price)) {
-                    gOwnership += [space, pRow];
-                    whisper(llList2String(gPlayers, pRow+1) + " buys " +
-                             deedName(space) + "!");
-                    saveState(); endTurn();
-                } else { tell(id, "You cannot afford it."); endTurn(); }
-            } else endTurn();
-        } else if (gDialogCtx == "jail") {
-            if (msg == "Pay L$50") {
-                if (spend(pRow, JAIL_FINE)) {
-                    gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
-                    whisper(llList2String(gPlayers, pRow+1) +
-                            " pays L$50 and leaves the Cornfield.");
-                    saveState(); doRoll(pRow);
-                } else tell(id, "Not enough money.");
-            } else if (msg == "Roll for doubles") {
-                rollDice();
-                whisper("Jail roll: " + (string)gDie1 + " + " + (string)gDie2);
-                if (gDie1 == gDie2) {
-                    gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
-                    doRoll(pRow);
-                } else { whisper("No doubles."); saveState(); endTurn(); }
-            }
-        } else if (gDialogCtx == "main") {
-            if (msg == "Roll") doRoll(pRow);
-            else if (msg == "Build") buildMenu(pRow);
-            else if (msg == "Jail options") jailMenu(pRow);
-            else if (msg == "Status") {
-                integer i;
-                string s = "Players:";
-                for (i = 0; i < llGetListLength(gPlayers); i += 6)
-                    s += " " + llList2String(gPlayers, i+1) + ": L$" +
-                         (string)llList2Integer(gPlayers, i+2);
-                whisper(s);
-                mainMenu(pRow);
-            }
-        } else if (gDialogCtx == "build") {
-            integer i;
-            for (i = 0; i < 40; i++) {
-                if (deedName(i) == msg) { buildHouse(pRow, i); i = 40; }
-            }
-            mainMenu(pRow);
-        }
-    }
-    touch_start(integer n) {
-        integer i;
-        for (i = 0; i < n; i++) {
-            key id = llDetectedKey(i);
-            integer ln = llDetectedLinkNumber(i);
-            if (gCalibrating && id == llGetOwner()) {
-                // calibration points only come from the board prim face
-                if (ln == LINK_ROOT) saveCalPoint(llDetectedTouchPos(i));
-                return;
-            }
-            if (gInGame) {
-                integer pRow = findPlayer(id);
-                // the two standing deck prims are the card-draw buttons
-                if (ln == gChanceLink || ln == gChestLink) {
-                    integer deck = PEND_CHANCE;
-                    if (ln == gChestLink) deck = PEND_CHEST;
-                    if (gCardWait == PEND_NONE) {
-                        tell(id, "No card to draw right now.");
-                    } else if (deck != gCardWait) {
-                        tell(id, "The card to draw is from the " +
-                             deckNameOf(gCardWait) + " deck.");
-                    } else if (pRow != gCardRow) {
-                        tell(id, llList2String(gPlayers, gCardRow+1) +
-                             " draws from that deck.");
-                    } else {
-                        gCardWait = PEND_NONE;
-                        whisper(llList2String(gPlayers, pRow+1) +
-                                " draws from the " + deckNameOf(deck) +
-                                " deck.");
-                        drawCard(pRow, deckCsvOf(deck), deckNameOf(deck));
-                    }
-                    return;
-                }
-                if (pRow < 0) { tell(id, "A game is in progress."); return; }
-                if (llList2Integer(gPlayers, pRow+5) == 0) { tell(id, "You were eliminated."); return; }
-                if (pRow != gCur) { tell(id, "It is not your turn."); return; }
-                // while a draw is pending, the deck prim is the only way on
-                if (gCardWait != PEND_NONE) {
-                    tell(id, "Touch the " + deckNameOf(gCardWait) +
-                         " deck to draw your card.");
-                    return;
-                }
-                mainMenu(pRow);
-            } else {
-                if (findPlayer(id) >= 0) { tell(id, "You are already seated."); return; }
-                if (playerCount() >= MAX_PLAYERS) { tell(id, "Table is full."); return; }
-                gPlayers += [id, llKey2Name(id), START_MONEY, 0, 0, 1];
-                whisper(llKey2Name(id) + " joins the game (" +
-                        (string)playerCount() + " seated).");
-                if (playerCount() >= MIN_PLAYERS) {
-                    gDialogCtx = "join"; gDialogTarget = id;
-                    llDialog(id, "Start the game?", ["Start", "Wait"], gDialogCh);
-                    llListenControl(gListener, TRUE);
-                }
-            }
+        if (num == 7404 && gBooted) {
+            list f = llParseString2List(str, ["|"], []);
+            string verb = llList2String(f, 0);
+            if (verb == "EV")
+                uEvent((key)llList2String(f, 2), llList2String(f, 1),
+                       llList2String(f, 3));
+            else if (verb == "ADM") uAdmin(llList2String(f, 1));
+            else if (verb == "TOUCH")
+                uTouch((integer)llList2String(f, 1),
+                       (key)llList2String(f, 2), llList2String(f, 3));
+            else if (verb == "SYNCQ") sendSync();
         }
     }
     timer() {
