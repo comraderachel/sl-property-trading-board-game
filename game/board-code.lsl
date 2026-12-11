@@ -1,5 +1,10 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.6.0
+// LUSKWOOD BOARD - GAME ENGINE  v0.7.0
+// FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
+// picks the card, whispers it and sends the effect back as EV|CARD),
+// and the pending-action pump is gone: the engine calls landOn
+// directly. Measured in world: the stripped base build booted with
+// MEM boot 8160 / MEM ready 7994; the v0.6 full build did not fit.
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -54,9 +59,12 @@
 //                             MMAIN|key|money|jail (open player menu),
 //                             SYNC|players|cur|ingame (state mirror),
 //                             STATUS (UI prints players from its mirror),
-//                             CALSTART (run calibration), DUMP|fields
+//                             DRAW|deck|key (UI draws that deck and
+//                             returns the effect as EV|CARD),
+//                             CALSTART (run calibration)
 //   num 7404  UI -> engine  ADM|msg (owner channel), EV|sem|key|arg
-//                             (interpreted dialog press), TOUCH|link|
+//                             (interpreted dialog press; sem CARD applies
+//                             a drawn card's effect), TOUCH|link|
 //                             key|<pos>, SYNCQ (re-send the mirror)
 // The engine reads table rows on demand with llLinksetDataRead and
 // waits at boot until the data is present. With the UI script absent
@@ -121,20 +129,15 @@ list   gHouses;        // spaceIdx|count pairs
 integer gDie1 = -1; integer gDie2 = -1;  // last dice VALUES (objects: renderer)
 integer gDoublesCount = 0;
 
-// pending-action pump: breaks the landOn <-> drawCard <-> applyCard cycle
-// that LSL's no-forward-reference rule cannot express directly; the timer
-// event dispatches queued landings and card draws
-integer PEND_NONE   = 0;
-integer PEND_LAND   = 1;
-integer PEND_CHANCE = 2;
-integer PEND_CHEST  = 3;
-integer gPend = 0; integer gPendRow = 0; integer gPendSpace = 0;
-// card-draw wait: set when a player lands on a card space; the draw only
-// happens when that player touches the matching deck prim. Not part of
-// gPend (the pump would auto-dispatch it). If TURN_TIMEOUT is 0 a
-// stalling player can hold the table indefinitely, so leave the
-// timeout on. Lost on script reset: the resume path skips the card.
-integer gCardWait = PEND_NONE; integer gCardRow = 0;
+// card-draw wait: set when a player lands on a card space; the Board UI
+// script draws when the player touches the matching deck prim and the
+// effect returns as EV|CARD. If TURN_TIMEOUT is 0 a stalling player can
+// hold the table indefinitely, so leave the timeout on. Lost on script
+// reset: the resume path skips the card.
+integer DECK_NONE = 0;
+integer DECK_FATE = 1;
+integer DECK_FUND = 2;
+integer gCardWait = DECK_NONE; integer gCardRow = 0;
 integer gChanceLink = 0;   // deck prim link numbers (0 = not linked)
 integer gChestLink  = 0;
 
@@ -404,12 +407,6 @@ integer rentFor(integer space, integer roll) {
     return base;
 }
 
-// ---------- queued continuations (timer pump) -------------------------------
-queueLand(integer pRow, integer space) {
-    gPend = PEND_LAND; gPendRow = pRow; gPendSpace = space;
-    llSetTimerEvent(0.05);
-}
-
 // ---------- card deck buttons (the two standing card prims) ------------------
 findDecks() {
     // deck prims by name substring, so any prim naming works as long as
@@ -428,9 +425,9 @@ string deckNameOf(integer d) {
     if (d == PEND_CHANCE) return "Fate";
     return "Community Fund";
 }
-string deckCsvOf(integer d) {
-    if (d == PEND_CHANCE) return llLinksetDataRead("chance");
-    return llLinksetDataRead("chest");
+string deckKeyOf(integer d) {
+    if (d == DECK_FATE) return "chance";
+    return "chest";
 }
 
 // ---------- game flow -------------------------------------------------------
@@ -445,8 +442,7 @@ beginTurn() {
         tellC(pid, "yourturn", "");
     if (gInGame) {
         if (TURN_TIMEOUT > 0) gTurnTick = TURN_TIMEOUT;
-        llSetTimerEvent(1.0);   // heartbeat: drives the turn timeout and
-                                // the pending-action pump
+        llSetTimerEvent(1.0);   // heartbeat: drives the turn timeout
     }
     saveState();
     sendSync();
@@ -500,55 +496,6 @@ bankrupt(integer pRow) {
     saveState();
 }
 
-// card effects; landing effects queue through the timer pump instead of
-// calling landOn directly (no forward references in LSL)
-applyCard(integer pRow, string eff) {
-    key pid = llList2Key(gPlayers, pRow);
-    if (llStringLength(eff) < 3) return;
-    string verb = llGetSubString(eff, 0, 2);
-    integer arg = (integer)llDeleteSubString(eff, 0, 2);
-    if (verb == "pay") {
-        if (!spend(pRow, arg)) { bankrupt(pRow); return; }
-        sayC("pays", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
-    } else if (verb == "get") {
-        earn(pRow, arg);
-        sayC("collects", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
-    } else if (verb == "got") { // goto
-        gPlayers = llListReplaceList(gPlayers, [arg], pRow+3, pRow+3);
-        moveTokenCmd(pRow, arg);
-        saveState();
-        queueLand(pRow, arg);
-        return;
-    } else if (verb == "jai") {
-        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-        moveTokenCmd(pRow, 10);
-        sayC("sentjail", "");
-    } else if (verb == "bac") { // back3
-        integer sp = llList2Integer(gPlayers, pRow+3) - 3;
-        if (sp < 0) sp += 40;
-        gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
-        moveTokenCmd(pRow, sp);
-        saveState();
-        queueLand(pRow, sp);
-        return;
-    } else if (verb == "nex") { // nearest railroad
-        integer sp = llList2Integer(gPlayers, pRow+3);
-        integer k;
-        for (k = 1; k <= 40; k++) {
-            integer cand = (sp + k) % 40;
-            if (deedInt(cand, 1) == T_RAIL) {
-                gPlayers = llListReplaceList(gPlayers, [cand], pRow+3, pRow+3);
-                moveTokenCmd(pRow, cand);
-                saveState();
-                queueLand(pRow, cand);
-                k = 41;
-            }
-        }
-        return;
-    }
-    saveState();
-}
-
 landOn(integer pRow, integer space, integer roll) {
     key pid = llList2Key(gPlayers, pRow);
     string nm = llList2String(gPlayers, pRow+1);
@@ -557,12 +504,12 @@ landOn(integer pRow, integer space, integer roll) {
     integer price = deedInt(space, 2);
     sayC("lands", nm + "|" + nmS);
     if (type == T_CHANCE) {
-        gCardWait = PEND_CHANCE; gCardRow = pRow;
+        gCardWait = DECK_FATE; gCardRow = pRow;
         tellC(pid, "drawfate", "");
         return;
     }
     if (type == T_CHEST) {
-        gCardWait = PEND_CHEST; gCardRow = pRow;
+        gCardWait = DECK_FUND; gCardRow = pRow;
         tellC(pid, "drawfund", "");
         return;
     }
@@ -601,15 +548,55 @@ landOn(integer pRow, integer space, integer roll) {
     endTurn();
 }
 
-drawCard(integer pRow, string deckCsv, string deckName) {
-    list deck = llParseString2List(deckCsv, [","], []);
-    integer pick = (integer)llFrand((float)llGetListLength(deck));
-    list card = llParseString2List(llList2String(deck, pick), ["|"], []);
-    sayC("card", deckName + "|" + llList2String(card, 0));
-    applyCard(pRow, llList2String(card, 1));
-    // if the card queued a landing, the pump continues the turn;
-    // otherwise the card ends the turn here
-    if (gPend == PEND_NONE) endTurn();
+// card effects, applied when the Board UI script returns a drawn card
+// as EV|CARD; landing effects call landOn directly (defined above),
+// every other effect ends the turn here
+applyCard(integer pRow, string eff) {
+    if (llStringLength(eff) < 3) { endTurn(); return; }
+    string verb = llGetSubString(eff, 0, 2);
+    integer arg = (integer)llDeleteSubString(eff, 0, 2);
+    if (verb == "pay") {
+        if (!spend(pRow, arg)) { bankrupt(pRow); return; }
+        sayC("pays", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
+    } else if (verb == "get") {
+        earn(pRow, arg);
+        sayC("collects", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
+    } else if (verb == "got") { // goto
+        gPlayers = llListReplaceList(gPlayers, [arg], pRow+3, pRow+3);
+        moveTokenCmd(pRow, arg);
+        saveState();
+        landOn(pRow, arg, 0);
+        return;
+    } else if (verb == "jai") {
+        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+        moveTokenCmd(pRow, 10);
+        sayC("sentjail", "");
+    } else if (verb == "bac") { // back3
+        integer sp = llList2Integer(gPlayers, pRow+3) - 3;
+        if (sp < 0) sp += 40;
+        gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
+        moveTokenCmd(pRow, sp);
+        saveState();
+        landOn(pRow, sp, 0);
+        return;
+    } else if (verb == "nex") { // nearest railroad
+        integer sp = llList2Integer(gPlayers, pRow+3);
+        integer k;
+        integer found = 0;
+        for (k = 1; k <= 40 && found == 0; k++) {
+            integer cand = (sp + k) % 40;
+            if (deedInt(cand, 1) == T_RAIL) {
+                found = 1;
+                gPlayers = llListReplaceList(gPlayers, [cand], pRow+3, pRow+3);
+                moveTokenCmd(pRow, cand);
+                saveState();
+                landOn(pRow, cand, 0);
+            }
+        }
+        if (found == 0) endTurn();
+        return;
+    }
+    endTurn();
 }
 
 doRoll(integer pRow) {
@@ -734,7 +721,6 @@ uEvent(key id, string sem, string arg) {
         if (id != llGetOwner()) return;
         if (arg == "Free Memory")
             ownC("freemem", (string)llGetFreeMemory());
-        else if (arg == "Dump State") dumpState();
         else if (arg == "Dice Test") {
             rollDice();
             sayC("dicetest", (string)gDie1 + "|" + (string)gDie2);
@@ -743,6 +729,12 @@ uEvent(key id, string sem, string arg) {
             if (gInGame) endGame();
             else ownC("nogame", "");
         } else if (arg == "Reset") doReset();
+        return;
+    }
+    // a drawn card's effect returns from the Board UI script (DRAW)
+    if (sem == "CARD") {
+        integer r = findPlayer(id);
+        if (r >= 0 && gInGame) applyCard(r, arg);
         return;
     }
     integer pRow = findPlayer(id);
@@ -792,19 +784,19 @@ uTouch(integer ln, key id, string pos) {
         integer pRow = findPlayer(id);
         // the two standing deck prims are the card-draw buttons
         if (ln == gChanceLink || ln == gChestLink) {
-            integer deck = PEND_CHANCE;
-            if (ln == gChestLink) deck = PEND_CHEST;
-            if (gCardWait == PEND_NONE) {
+            integer deck = DECK_FATE;
+            if (ln == gChestLink) deck = DECK_FUND;
+            if (gCardWait == DECK_NONE) {
                 tellC(id, "nocard", "");
             } else if (deck != gCardWait) {
                 tellC(id, "wrongdeck", deckNameOf(gCardWait));
             } else if (pRow != gCardRow) {
                 tellC(id, "otherdraws", llList2String(gPlayers, gCardRow+1));
             } else {
-                gCardWait = PEND_NONE;
+                gCardWait = DECK_NONE;
                 sayC("draws", llList2String(gPlayers, pRow+1) + "|" +
                      deckNameOf(deck));
-                drawCard(pRow, deckCsvOf(deck), deckNameOf(deck));
+                sendU("DRAW|" + deckKeyOf(deck) + "|" + (string)id);
             }
             return;
         }
@@ -915,36 +907,18 @@ default {
             if (deedRow(39) != "") tryBoot();
             return;
         }
-        // pending-action pump: dispatches queued landings and card draws
-        if (gPend != PEND_NONE) {
-            integer pend = gPend;
-            integer row = gPendRow;
-            integer space = gPendSpace;
-            gPend = PEND_NONE;
-            llSetTimerEvent(0.0);
-            // keep the 1s heartbeat while the game is running
-            // (turn timeout and pump; the renderer keeps its own clock)
-            if (gInGame) llSetTimerEvent(1.0);
-            if (pend == PEND_LAND) landOn(row, space, 0);
-            else if (pend == PEND_CHANCE)
-                drawCard(row, deckCsvOf(PEND_CHANCE), "Fate");
-            else if (pend == PEND_CHEST)
-                drawCard(row, deckCsvOf(PEND_CHEST), "Community Fund");
-            return;
-        }
         if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0) {
             gTurnTick--;
             if (gTurnTick == 0) {
-                if (gCardWait != PEND_NONE) {
+                if (gCardWait != DECK_NONE) {
                     // stalling on the deck prim cannot dodge the card:
-                    // the timeout draws it for the player instead
+                    // the timeout draws it for the player instead; the
+                    // returning EV|CARD ends the turn
                     integer deck = gCardWait;
-                    gCardWait = PEND_NONE;
+                    key who = llList2Key(gPlayers, gCardRow);
+                    gCardWait = DECK_NONE;
                     sayC("cardtimeout", llList2String(gPlayers, gCur+1));
-                    // drawCard either queued a landing (the pump continues
-                    // the turn) or ended the turn itself: no endTurn here,
-                    // it would advance twice
-                    drawCard(gCardRow, deckCsvOf(deck), deckNameOf(deck));
+                    sendU("DRAW|" + deckKeyOf(deck) + "|" + (string)who);
                 } else {
                     sayC("turntimeout", llList2String(gPlayers, gCur+1));
                     endTurn();

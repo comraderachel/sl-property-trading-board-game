@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.6
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.7
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -46,9 +46,10 @@
 //   MMAIN|key|money|jail      open the player's main or jail window
 //   SYNC|players|cur|ingame   state mirror (players CSV, turn, flag)
 //   STATUS                    print the players from the mirror
+//   DRAW|deck|key             draw one card from the "chance" or "chest"
+//                             deck, whisper it and send the effect back
+//                             to the engine as EV|CARD|key|effect
 //   CALSTART                  run the calibration capture
-//   DUMP|players|own|houses|cur|ingame|mem
-//                             print the owner state summary
 //
 // Events TO the engine (num 7404):
 //   ADM|msg                   owner said a word on the admin channel
@@ -404,6 +405,23 @@ handleCmd(string cmd) {
         llWhisper(0, s);
         return;
     }
+    if (verb == "DRAW") {
+        string dk = llList2String(f, 1);       // "chance" or "chest"
+        key who = (key)llList2String(f, 2);
+        list deck = llParseString2List(llLinksetDataRead(dk), [","], []);
+        if (llGetListLength(deck) == 0)
+            sendE("EV|CARD|" + (string)who + "|");
+        else {
+            integer pick = (integer)llFrand((float)llGetListLength(deck));
+            list card = llParseString2List(llList2String(deck, pick),
+                                            ["|"], []);
+            string dn = "Community Fund";
+            if (dk == "chance") dn = "Fate";
+            llWhisper(0, txt("card", dn + "|" + llList2String(card, 0)));
+            sendE("EV|CARD|" + (string)who + "|" + llList2String(card, 1));
+        }
+        return;
+    }
     if (verb == "DLG") {
         gCtx = llList2String(f, 1);
         string dt = llList2String(f, 3);
@@ -457,6 +475,15 @@ press(key id, string msg) {
         if (msg == "Buy") sendE("EV|BUY|" + (string)id + "|");
         else if (msg == "Pass") sendE("EV|PASS|" + (string)id + "|");
     } else if (gCtx == "owner") {
+        if (msg == "Dump State") {
+            dumpPrint(llLinksetDataRead("players"),
+                      llLinksetDataRead("own"),
+                      llLinksetDataRead("houses"),
+                      llLinksetDataRead("cur"),
+                      llLinksetDataRead("ingame"),
+                      (string)llGetFreeMemory());
+            return;
+        }
         sendE("EV|OMEM|" + (string)id + "|" + msg);
     }
     gCtx = "";
