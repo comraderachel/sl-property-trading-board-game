@@ -25,7 +25,7 @@ Two folders: `game/` holds the scripts that run the game (the three board script
 | File | Goes in | What it does |
 | --- | --- | --- |
 | `board-data.txt` | A notecard named "Board Data" in the board root's contents | All editable strings: the game title shown in menus, the jail place name, the 40 deed names, prices and groups, and both card decks. Edit this to rebrand the whole game, no LSL code changes needed |
-| `game/board-code.lsl` | Board root prim, script named "Board Code" | Game engine, a conductor: turns, dice values, rent, cards, ownership, houses, buying, jail, persistence, deck routing. Sends one-line render commands to the renderer and narration CODES to the data/UI script; it compiles with no resident-facing strings at all |
+| `game/board-engine.lsl` | Board root prim, script named "Board Code" | Game engine, a conductor: turns, dice values, rent, cards, ownership, houses, buying, jail, persistence, deck routing. Sends one-line render commands to the renderer and narration CODES to the data/UI script; it compiles with no resident-facing strings at all |
 | `game/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: reads the Board Data notecard at every boot and seeds the title, jail name, deed table and card decks into linkset data, and owns everything resident-facing: dialog and admin listens, all menus and dialogs, every narration sentence template (rendered from the engine's message codes), the touch relay, the calibration capture and the Dump State formatting |
 | `game/board-render.lsl` | Board root prim, THIRD script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
 | `game/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
@@ -41,7 +41,7 @@ Two folders: `game/` holds the scripts that run the game (the three board script
 3. In the root prim contents, create a new notecard named "Board Data" and paste `board-data.txt` into it. Save. This holds the game title, the jail place name, every space name, price and card in the game.
 4. Create a new script named "Board Data" and paste `game/board-data.lsl` into it. Save. It reads the notecard, seeds the tables and opens the listens, then asks the engine for the current state.
 5. Create a third script named "Board Renderer" and paste `game/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
-6. Paste `game/board-code.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the tables are seeded, then announces ready.
+6. Paste `game/board-engine.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the tables are seeded, then announces ready.
 7. Owner controls: say `menu` on channel 1. The dialog offers Free Memory, Dump State, Dice Test, Calibrate, End Game, Reset. Text commands `calibrate` and `reset` also work. Button actions only work through the dialog, not by typing the button text on channel 1.
 8. Players touch the board to join; the first two seated get the Start prompt.
 
