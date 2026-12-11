@@ -1,5 +1,9 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.6
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.7
+// v0.8.7: calibration start tells the renderer (CALSHOW on 7401)
+// so it rezzes one of each temp item (pebble, marker, die) as
+// a visual check; the renderer re-rezzes them on the fresh
+// coords at RELOAD and sweeps them on the next game render.
 // v0.8.6: turn windows pop automatically (the engine sends
 // MMAIN at turn start), an out-of-turn touch opens a wait
 // window with Leave, the main and jail windows gain a Leave
@@ -282,6 +286,10 @@ calStart() {
     gCalOn = TRUE;
     gCalIdx = 0;
     llLinksetDataWrite("coords", "");
+    // v0.8.7: the renderer rezzes one of each item as a visual check
+    // (they sit at the board center while the coords are empty, then
+    // land on the fresh art when the capture completes)
+    llMessageLinked(LINK_THIS, 7401, "CALSHOW", "");
     llOwnerSay("CALIBRATION: touch each of the 40 spaces in board order, " +
                "starting at GO. 0/40 recorded.");
     memSay("calstart");
