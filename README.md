@@ -20,28 +20,28 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative o
 
 ## Files
 
-Two folders: `lsl/game/` holds the scripts that run the game (the three board scripts plus the scripts inside the Die, Player Pebble and Marker objects); `lsl/setup/` holds the one-time helper tools (the calibration probe and the die face mapper) that are only needed to build or recalibrate the board.
+Two folders: `game/` holds the scripts that run the game (the three board scripts plus the scripts inside the Die, Player Pebble and Marker objects); `setup/` holds the one-time helper tools (the calibration probe and the die face mapper) that are only needed to build or recalibrate the board.
 
 | File | Goes in | What it does |
 | --- | --- | --- |
 | `board-data.txt` | A notecard named "Board Data" in the board root's contents | All editable strings: the game title shown in menus, the jail place name, the 40 deed names, prices and groups, and both card decks. Edit this to rebrand the whole game, no LSL code changes needed |
-| `lsl/game/board-code.lsl` | Board root prim, script named "Board Code" | Game engine: turns, dice values, rent, cards, ownership, houses, buying, jail, persistence, deck routing. Sends one-line render commands to the renderer and one-line output commands to the data/UI script |
-| `lsl/game/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: reads the Board Data notecard at every boot and seeds the title, jail name, deed table and card decks into linkset data, and owns everything interactive: dialog and admin listens, all menus and dialogs, narration, the touch relay, the calibration capture and the Dump State formatting |
-| `lsl/game/board-render.lsl` | Board root prim, THIRD script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
-| `lsl/game/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
-| `lsl/game/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
-| `lsl/game/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
-| `lsl/setup/probe.lsl` | Dev tool, root prim, temporary | 40-space calibration probe: captures board-space centers into linkset data |
-| `lsl/setup/die-mapper.lsl` | Dev tool, inside a test die, temporary | Captures the die face-to-pip axis assignment |
+| `game/board-code.lsl` | Board root prim, script named "Board Code" | Game engine: turns, dice values, rent, cards, ownership, houses, buying, jail, persistence, deck routing. Sends one-line render commands to the renderer and one-line output commands to the data/UI script |
+| `game/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: reads the Board Data notecard at every boot and seeds the title, jail name, deed table and card decks into linkset data, and owns everything interactive: dialog and admin listens, all menus and dialogs, narration, the touch relay, the calibration capture and the Dump State formatting |
+| `game/board-render.lsl` | Board root prim, THIRD script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
+| `game/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
+| `game/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
+| `game/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
+| `setup/probe.lsl` | Dev tool, root prim, temporary | 40-space calibration probe: captures board-space centers into linkset data |
+| `setup/die-mapper.lsl` | Dev tool, inside a test die, temporary | Captures the die face-to-pip axis assignment |
 
 ## Setup
 
 1. Build the board linkset: root board prim plus two standing card-deck prims whose names contain "Fate" and "Fund" (for example "Fate Cards" and "Community Fund Cards"). They are the only physical buttons; card draws happen by touching them.
 2. Put the objects "Die", "Player Pebble" and "Marker" in the board root's inventory, exact names, each with its script inside.
 3. In the root prim contents, create a new notecard named "Board Data" and paste `board-data.txt` into it. Save. This holds the game title, the jail place name, every space name, price and card in the game.
-4. Create a new script named "Board Data" and paste `lsl/game/board-data.lsl` into it. Save. It reads the notecard, seeds the tables and opens the listens, then asks the engine for the current state.
-5. Create a third script named "Board Renderer" and paste `lsl/game/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
-6. Paste `lsl/game/board-code.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the tables are seeded, then announces ready.
+4. Create a new script named "Board Data" and paste `game/board-data.lsl` into it. Save. It reads the notecard, seeds the tables and opens the listens, then asks the engine for the current state.
+5. Create a third script named "Board Renderer" and paste `game/board-render.lsl` into it. Save. It stays silent until the engine sends it commands.
+6. Paste `game/board-code.lsl` into a root-prim script named "Board Code" and save. It waits at boot until the tables are seeded, then announces ready.
 7. Owner controls: say `menu` on channel 1. The dialog offers Free Memory, Dump State, Dice Test, Calibrate, End Game, Reset. Text commands `calibrate` and `reset` also work. Button actions only work through the dialog, not by typing the button text on channel 1.
 8. Players touch the board to join; the first two seated get the Start prompt.
 
