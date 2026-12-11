@@ -1,6 +1,5 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - PEBBLE MOVER  v0.2.1
+// LUSKWOOD BOARD - PEBBLE MOVER  v0.2.2
 // Goes inside the "Player Pebble" object in the board root inventory.
 // The board temp-rezzes one pebble per player with its dialog channel as
 // the rez param; the pebble then obeys only that board.
@@ -28,7 +27,7 @@ integer gCh = 0;
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
-    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+    llOwnerSay("MEM peb " + tag + " " + (string)llGetFreeMemory());
 }
 default {
     // NO llResetScript here: a reset wipes gCh, and code after llResetScript

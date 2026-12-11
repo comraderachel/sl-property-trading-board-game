@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - RENDERER SCRIPT  v0.1.1
+// LUSKWOOD BOARD - RENDERER SCRIPT  v0.1.2
 // Goes in the ROOT prim as a THIRD script next to "Board Code" (engine)
 // and "Board Data" (tables). Suggested script name: "Board Renderer".
 //
@@ -89,7 +89,7 @@ vector spacePos(integer space, integer nudge) {
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
-    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+    llOwnerSay("MEM rend " + tag + " " + (string)llGetFreeMemory());
 }
 sendO(key k, string m) {
     if (k != NULL_KEY) llRegionSayTo(k, gDialogCh, m);

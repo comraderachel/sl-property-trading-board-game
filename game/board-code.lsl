@@ -1,10 +1,15 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.7.1
+// LUSKWOOD BOARD - GAME ENGINE  v0.8.0
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
-// directly. Measured in world: the stripped base build booted with
-// MEM boot 8160 / MEM ready 7994; the v0.6 full build did not fit.
+// directly. Measured in world: the stripped v0.6-b1 base build booted
+// with 8160 bytes free, but the full v0.7.1 build still collided at
+// boot, so v0.8.0 slimmed the engine: dumpState, deckNameOf and the
+// even-build loop moved out (the UI script already owns all three
+// jobs), the CSV pair reader/writer, the full-group rent check, the
+// owned-type counts, move-and-land and the MMAIN line are each one
+// shared helper now, and startGame re-renders via resendRenders.
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -68,7 +73,7 @@
 //                             key|<pos>, SYNCQ (re-send the mirror)
 // The engine reads table rows on demand with llLinksetDataRead and
 // waits at boot until the data is present. With the UI script absent
-// the engine still runs, prints MEM boot/MEM ready and plays silently
+// the engine still runs, prints MEM eng boot/MEM eng ready and plays silently
 // (nobody can join); with the renderer absent the display stays dark.
 //
 // The engine is a CONDUCTOR: it holds state and rules only. Every
@@ -152,19 +157,33 @@ string playersCsv() {
     }
     return s;
 }
-saveState() {
+// "a,b;a,b;" text for a flat integer-pairs list (ownership, houses)
+string csvPairs(list l) {
+    string s = "";
     integer i;
+    for (i = 0; i < llGetListLength(l); i += 2)
+        s += (string)llList2Integer(l,i) + "," +
+             (string)llList2Integer(l,i+1) + ";";
+    return s;
+}
+// "a,b;a,b;" text back into a flat integer-pairs list
+list parsePairs(string s) {
+    list out = [];
+    list rows = llParseString2List(s, [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list f = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(f) == 2)
+            out += [llList2Integer(f,0), llList2Integer(f,1)];
+    }
+    return out;
+}
+saveState() {
     llLinksetDataWrite("players", playersCsv());
     llLinksetDataWrite("cur", (string)gCur);
     llLinksetDataWrite("ingame", (string)gInGame);
-    string o = "";
-    for (i = 0; i < llGetListLength(gOwnership); i += 2)
-        o += (string)llList2Integer(gOwnership,i) + "," + (string)llList2Integer(gOwnership,i+1) + ";";
-    llLinksetDataWrite("own", o);
-    string h = "";
-    for (i = 0; i < llGetListLength(gHouses); i += 2)
-        h += (string)llList2Integer(gHouses,i) + "," + (string)llList2Integer(gHouses,i+1) + ";";
-    llLinksetDataWrite("houses", h);
+    llLinksetDataWrite("own", csvPairs(gOwnership));
+    llLinksetDataWrite("houses", csvPairs(gHouses));
 }
 loadState() {
     gPlayers = []; gOwnership = []; gHouses = [];
@@ -184,26 +203,8 @@ loadState() {
     }
     gCur = (integer)llLinksetDataRead("cur");
     gInGame = (integer)llLinksetDataRead("ingame");
-    string o = llLinksetDataRead("own");
-    list orows = llParseString2List(o, [";"], []);
-    for (i = 0; i < llGetListLength(orows); i++) {
-        string r = llList2String(orows, i);
-        if (r != "") {
-            list f = llParseString2List(r, [","], []);
-            if (llGetListLength(f) == 2)
-                gOwnership += [llList2Integer(f,0), llList2Integer(f,1)];
-        }
-    }
-    string h = llLinksetDataRead("houses");
-    list hrows = llParseString2List(h, [";"], []);
-    for (i = 0; i < llGetListLength(hrows); i++) {
-        string r = llList2String(hrows, i);
-        if (r != "") {
-            list f = llParseString2List(r, [","], []);
-            if (llGetListLength(f) == 2)
-                gHouses += [llList2Integer(f,0), llList2Integer(f,1)];
-        }
-    }
+    gOwnership = parsePairs(llLinksetDataRead("own"));
+    gHouses = parsePairs(llLinksetDataRead("houses"));
 }
 
 // ---------- small helpers (defined before first use) ------------------------
@@ -247,20 +248,16 @@ integer deedInt(integer space, integer field) {
     // field 1 = type, 2 = price, 3 = group
     return llList2Integer(llParseString2List(deedRow(space), ["|"], []), field);
 }
-integer playerOwnsInGroup(integer pRow, integer group) {
+// TRUE when pRow owns every space of the color group
+integer ownsFullGroup(integer pRow, integer group) {
     integer n = 0; integer i;
     for (i = 0; i < 40; i++) {
-        if (deedInt(i, 1) == T_PROP &&
-            deedInt(i, 3) == group &&
-            ownerOf(i) == pRow) n++;
+        if (deedInt(i, 3) == group) {
+            if (ownerOf(i) != pRow) return FALSE;
+            n++;
+        }
     }
-    return n;
-}
-integer groupSize(integer group) {
-    integer n = 0; integer i;
-    for (i = 0; i < 40; i++)
-        if (deedInt(i, 1) == T_PROP && deedInt(i, 3) == group) n++;
-    return n;
+    return n > 0;
 }
 integer housesOn(integer space) {
     integer i;
@@ -279,16 +276,10 @@ setHouses(integer space, integer n) {
     }
     if (n > 0) gHouses += [space, n];
 }
-integer railsOwned(integer pRow) {
+integer countType(integer pRow, integer type) {
     integer n = 0; integer i;
     for (i = 0; i < 40; i++)
-        if (deedInt(i, 1) == T_RAIL && ownerOf(i) == pRow) n++;
-    return n;
-}
-integer utilsOwned(integer pRow) {
-    integer n = 0; integer i;
-    for (i = 0; i < 40; i++)
-        if (deedInt(i, 1) == T_UTIL && ownerOf(i) == pRow) n++;
+        if (deedInt(i, 1) == type && ownerOf(i) == pRow) n++;
     return n;
 }
 
@@ -320,7 +311,7 @@ ownC(string c, string a) {
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
-    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+    llOwnerSay("MEM eng " + tag + " " + (string)llGetFreeMemory());
 }
 // show a dialog: the UI arms its dialog listen, shows the buttons and
 // interprets the press itself (engine-initiated windows: join, buy,
@@ -334,6 +325,13 @@ uDialog(string ctx, key id, string text, list btns) {
 sendSync() {
     sendU("SYNC|" + playersCsv() + "|" + (string)gCur + "|" +
           (string)gInGame);
+}
+// open a player's main (or jail) window with the live money and jail
+// count, so the window is never stale
+sendMMain(key id, integer pRow) {
+    sendU("MMAIN|" + (string)id + "|" +
+          (string)llList2Integer(gPlayers, pRow+2) + "|" +
+          (string)llList2Integer(gPlayers, pRow+4));
 }
 
 // ---------- renderer commands (the Renderer script owns all display) --------
@@ -390,13 +388,13 @@ integer rentFor(integer space, integer roll) {
     integer price = deedInt(space, 2);
     integer group = deedInt(space, 3);
     if (type == T_RAIL) {
-        integer n = railsOwned(pRow);
+        integer n = countType(pRow, T_RAIL);
         integer r = 25;
         if (n == 2) r = 50; else if (n == 3) r = 100; else if (n >= 4) r = 200;
         return r;
     }
     if (type == T_UTIL) {
-        if (utilsOwned(pRow) >= 2) return roll * 10;
+        if (countType(pRow, T_UTIL) >= 2) return roll * 10;
         return roll * 4;
     }
     if (type != T_PROP) return 0;
@@ -408,7 +406,7 @@ integer rentFor(integer space, integer roll) {
         for (k2 = 0; k2 < h; k2++) mult *= 2;
         return base * mult;
     }
-    if (playerOwnsInGroup(pRow, group) == groupSize(group)) return base * 2;
+    if (ownsFullGroup(pRow, group)) return base * 2;
     return base;
 }
 
@@ -425,10 +423,6 @@ findDecks() {
     }
     if (gChanceLink == 0 || gChestLink == 0)
         ownC("nodecks", "");
-}
-string deckNameOf(integer d) {
-    if (d == DECK_FATE) return "Fate";
-    return "Community Fund";
 }
 string deckKeyOf(integer d) {
     if (d == DECK_FATE) return "chance";
@@ -556,6 +550,15 @@ landOn(integer pRow, integer space, integer roll) {
     endTurn();
 }
 
+// set the player's new space, move the pebble, persist, resolve the
+// landing (shared by the goto / back-3 / nearest-railroad card effects)
+moveLand(integer pRow, integer space) {
+    gPlayers = llListReplaceList(gPlayers, [space], pRow+3, pRow+3);
+    moveTokenCmd(pRow, space);
+    saveState();
+    landOn(pRow, space, 0);
+}
+
 // card effects, applied when the Board UI script returns a drawn card
 // as EV|CARD; landing effects call landOn directly (defined above),
 // every other effect ends the turn here
@@ -571,10 +574,7 @@ applyCard(integer pRow, string eff) {
         earn(pRow, arg);
         sayC("collects", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
     } else if (verb == "got") { // goto
-        gPlayers = llListReplaceList(gPlayers, [arg], pRow+3, pRow+3);
-        moveTokenCmd(pRow, arg);
-        saveState();
-        landOn(pRow, arg, 0);
+        moveLand(pRow, arg);
         return;
     } else if (verb == "jai") {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
@@ -583,10 +583,7 @@ applyCard(integer pRow, string eff) {
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
         if (sp < 0) sp += 40;
-        gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
-        moveTokenCmd(pRow, sp);
-        saveState();
-        landOn(pRow, sp, 0);
+        moveLand(pRow, sp);
         return;
     } else if (verb == "nex") { // nearest railroad
         integer sp = llList2Integer(gPlayers, pRow+3);
@@ -596,10 +593,7 @@ applyCard(integer pRow, string eff) {
             integer cand = (sp + k) % 40;
             if (deedInt(cand, 1) == T_RAIL) {
                 found = 1;
-                gPlayers = llListReplaceList(gPlayers, [cand], pRow+3, pRow+3);
-                moveTokenCmd(pRow, cand);
-                saveState();
-                landOn(pRow, cand, 0);
+                moveLand(pRow, cand);
             }
         }
         if (found == 0) endTurn();
@@ -640,20 +634,14 @@ doRoll(integer pRow) {
     saveState();
 }
 
+// the UI's build window already lists only eligible spaces (full
+// group owned, even build, under 5 houses); this only guards the two
+// money limits and applies the build
 buildHouse(integer pRow, integer space) {
     key pid = llList2Key(gPlayers, pRow);
     integer h = housesOn(space);
     integer cost = deedInt(space, 2) / 2; // PLACEHOLDER house cost
     if (h >= 5) { tellC(pid, "hashotel", ""); return; }
-    integer grp = deedInt(space, 3);
-    integer i;
-    for (i = 0; i < 40; i++) {
-        if (i != space && deedInt(i, 3) == grp &&
-            ownerOf(i) == pRow && housesOn(i) < h) {
-            tellC(pid, "evenbuild", deedName(i));
-            return;
-        }
-    }
     if (!spend(pRow, cost)) { tellC(pid, "nomoney", ""); return; }
     setHouses(space, h + 1);
     sayC("builds", llList2String(gPlayers, pRow+1) + "|" +
@@ -674,29 +662,11 @@ startGame() {
     llLinksetDataWrite("ingame", "1");
     memSay("start");
     sayC("begins", (string)START_MONEY);
-    integer i;
-    integer space;
-    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
-        space = llList2Integer(gPlayers, i+3);
-        sendR("PEBBLE|" + (string)(i/6) + "|" + (string)space + "|" +
-              (string)slotOnSpace(space, llList2Key(gPlayers, i)));
-    }
-    sendR("DICESHOW|" + (string)gDie1 + "|" + (string)gDie2);
-    sendR("RSTART");
+    resendRenders();   // rezzes one pebble per alive player, arms cycle
     gCur = 0;
     beginTurn();
 }
 
-// "Dump State": the UI script formats and prints the summary from the
-// persisted linkset data (saveState() refreshes it first); the engine
-// only ships the raw fields
-dumpState() {
-    saveState();
-    sendU("DUMP|" + llLinksetDataRead("players") + "|" +
-          llLinksetDataRead("own") + "|" + llLinksetDataRead("houses") +
-          "|" + llLinksetDataRead("cur") + "|" + (string)gInGame + "|" +
-          (string)llGetFreeMemory());
-}
 // owner "Reset": wipes the game-state keys only; the table keys stay
 doReset() {
     llLinksetDataDelete("players"); llLinksetDataDelete("own");
@@ -757,9 +727,7 @@ uEvent(key id, string sem, string arg) {
     if (sem == "ROLL") doRoll(pRow);
     else if (sem == "STATUS") {
         sendU("STATUS");
-        sendU("MMAIN|" + (string)id + "|" +
-              (string)llList2Integer(gPlayers, pRow+2) + "|" +
-              (string)llList2Integer(gPlayers, pRow+4));
+        sendMMain(id, pRow);
     }
     else if (sem == "BUY") {
         integer space = llList2Integer(gPlayers, pRow+3);
@@ -801,13 +769,13 @@ uTouch(integer ln, key id, string pos) {
             if (gCardWait == DECK_NONE) {
                 tellC(id, "nocard", "");
             } else if (deck != gCardWait) {
-                tellC(id, "wrongdeck", deckNameOf(gCardWait));
+                tellC(id, "wrongdeck", deckKeyOf(gCardWait));
             } else if (pRow != gCardRow) {
                 tellC(id, "otherdraws", llList2String(gPlayers, gCardRow+1));
             } else {
                 gCardWait = DECK_NONE;
                 sayC("draws", llList2String(gPlayers, pRow+1) + "|" +
-                     deckNameOf(deck));
+                     deckKeyOf(deck));
                 sendU("DRAW|" + deckKeyOf(deck) + "|" + (string)id);
             }
             return;
@@ -820,14 +788,10 @@ uTouch(integer ln, key id, string pos) {
         if (pRow != gCur) { tellC(id, "notturn", ""); return; }
         // while a draw is pending, the deck prim is the only way on
         if (gCardWait != DECK_NONE) {
-            tellC(id, "touchdeck", deckNameOf(gCardWait));
+            tellC(id, "touchdeck", deckKeyOf(gCardWait));
             return;
         }
-        // the UI opens the main (or jail) window; the engine passes
-        // the live money and jail count so the window is never stale
-        sendU("MMAIN|" + (string)id + "|" +
-              (string)llList2Integer(gPlayers, pRow+2) + "|" +
-              (string)llList2Integer(gPlayers, pRow+4));
+        sendMMain(id, pRow);
     } else {
         if (findPlayer(id) >= 0) {
             tellC(id, "seated", "");
@@ -884,8 +848,7 @@ default {
         memSay("boot");
         if (deedRow(39) != "") tryBoot();
         else {
-            llOwnerSay("Waiting for the \"Board Data\" script to seed " +
-                       "the tables...");
+            ownC("waiting", "");
             llSetTimerEvent(0.5);
         }
     }

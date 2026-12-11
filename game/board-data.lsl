@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.7.1
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.0
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -98,7 +98,7 @@ integer gFundN = 0;         // Community Fund cards seen
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
-    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+    llOwnerSay("MEM dat " + tag + " " + (string)llGetFreeMemory());
 }
 sendE(string cmd) {
     llMessageLinked(LINK_THIS, 7404, cmd, "");
@@ -203,6 +203,7 @@ openBuild(key id) {
             if (pairVal(ownCsv, i) == pRow && pairVal(hsCsv, i) < 5) {
                 integer gsz = 0;
                 integer pw = 0;
+                integer minH = 5;
                 integer j;
                 for (j = 0; j < 40; j++) {
                     list e = deedRow(j);
@@ -210,9 +211,12 @@ openBuild(key id) {
                         (integer)llList2String(e, 3) == grp) {
                         gsz++;
                         if (pairVal(ownCsv, j) == pRow) pw++;
+                        integer hj = pairVal(hsCsv, j);
+                        if (hj < minH) minH = hj;
                     }
                 }
-                if (pw == gsz) {
+                // even build: only spaces at the group's house minimum
+                if (pw == gsz && minH < 5 && pairVal(hsCsv, i) == minH) {
                     gBuildNames += [llList2String(d, 0)];
                     gBuildIdx += [i];
                 }
@@ -280,6 +284,12 @@ dumpPrint(string pl, string own, string hs, string cur,
     llOwnerSay("Free memory: " + mem + " bytes.");
 }
 
+// deck keys ("chance"/"chest") to display names (engine v0.8 passes
+// keys, not names; all display text lives here)
+string deckName(string dk) {
+    if (dk == "chance") return "Fate";
+    return "Community Fund";
+}
 // narrate a code from the engine: every sentence template lives here,
 // args are the pipe-joined values the engine passed with the code
 string txt(string code, string args) {
@@ -320,8 +330,6 @@ string txt(string code, string args) {
         return "Three doubles in a row, straight to " + jailName() + "!";
     if (code == "go") return a0 + " passes GO and collects L$" + a1 + ".";
     if (code == "hashotel") return "That space already has a hotel.";
-    if (code == "evenbuild")
-        return "Build evenly: " + a0 + " has fewer houses.";
     if (code == "nomoney") return "Not enough money.";
     if (code == "builds")
         return a0 + " builds on " + a1 + " for L$" + a2 + ".";
@@ -341,13 +349,14 @@ string txt(string code, string args) {
     if (code == "nodoubles") return "No doubles.";
     if (code == "nocard") return "No card to draw right now.";
     if (code == "wrongdeck")
-        return "The card to draw is from the " + a0 + " deck.";
+        return "The card to draw is from the " + deckName(a0) + " deck.";
     if (code == "otherdraws") return a0 + " draws from that deck.";
-    if (code == "draws") return a0 + " draws from the " + a1 + " deck.";
+    if (code == "draws")
+        return a0 + " draws from the " + deckName(a1) + " deck.";
     if (code == "inprogress") return "A game is in progress.";
     if (code == "eliminated") return "You were eliminated.";
     if (code == "touchdeck")
-        return "Touch the " + a0 + " deck to draw your card.";
+        return "Touch the " + deckName(a0) + " deck to draw your card.";
     if (code == "seated") return "You are already seated.";
     if (code == "full") return "Table is full.";
     if (code == "joins") return a0 + " joins the game (" + a1 + " seated).";
@@ -371,6 +380,8 @@ string txt(string code, string args) {
     if (code == "cardtimeout")
         return a0 + " ran out of time; the card is drawn for them.";
     if (code == "turntimeout") return a0 + " ran out of time.";
+    if (code == "waiting")
+        return "Waiting for the Board Data script to seed the tables...";
     return "";
 }
 
@@ -422,8 +433,7 @@ handleCmd(string cmd) {
             integer pick = (integer)llFrand((float)llGetListLength(deck));
             list card = llParseString2List(llList2String(deck, pick),
                                             ["|"], []);
-            string dn = "Community Fund";
-            if (dk == "chance") dn = "Fate";
+            string dn = deckName(dk);
             llWhisper(0, txt("card", dn + "|" + llList2String(card, 0)));
             sendE("EV|CARD|" + (string)who + "|" + llList2String(card, 1));
         }

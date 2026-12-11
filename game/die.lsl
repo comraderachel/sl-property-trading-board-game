@@ -1,6 +1,5 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - DIE  v0.1.1
+// LUSKWOOD BOARD - DIE  v0.1.2
 // Goes inside the "Die" object in the board root inventory. The board
 // temp-rezzes two of them (same object, rezzed twice) when the game
 // starts, with its dialog channel as the rez param.
@@ -37,7 +36,7 @@ list gDieAxes = [<-1.0, 0.0, 0.0>, <0.0, -1.0, 0.0>, <0.0, 0.0, -1.0>,
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
-    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+    llOwnerSay("MEM die " + tag + " " + (string)llGetFreeMemory());
 }
 showFace(integer face) {
     if (face < 1 || face > 6) return;
