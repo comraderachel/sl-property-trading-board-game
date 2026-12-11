@@ -1,5 +1,11 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.7
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.8
+// v0.8.8: the banker split. Card draws, Status, Deeds and Dump
+// State move to the new Board Banker script (num 7405); this
+// script forwards Deeds and Dump State presses to the banker
+// and keeps only windows, narration templates and calibration.
+// rowOfKey now returns the engine LIST INDEX (row * 6) that the
+// own CSV stores, fixing the Deeds/Build miss for players 2-4.
 // v0.8.7: calibration start tells the renderer (CALSHOW on 7401)
 // so it rezzes one of each temp item (pebble, marker, die) as
 // a visual check; the renderer re-rezzes them on the fresh
@@ -64,10 +70,8 @@
 //   MMAIN|key|money|jail      open the player's main or jail window
 //   SYNC                      state mirror: re-read the players/
 //                             cur/ingame linkset keys
-//   STATUS                    print the players from the mirror
-//   DRAW|deck|key             draw one card from the "chance" or "chest"
-//                             deck, whisper it and send the effect back
-//                             to the engine as EV|CARD|key|effect
+//   (v0.8.8: STATUS and DRAW moved to the Board Banker script, and
+//    the Deeds / Dump State presses now travel to it on num 7405)
 //
 // Events TO the engine (num 7404):
 //   (the old ADM relay is gone: menu/calibrate words are handled here)
@@ -141,15 +145,6 @@ string jailName() {
     if (j == "") j = "jail";
     return j;
 }
-// count non-empty rows in a CSV that the engine wrote ("a,b;a,b;")
-integer nRows(string csv) {
-    list rows = llParseString2List(csv, [";"], []);
-    integer n = 0;
-    integer i;
-    for (i = 0; i < llGetListLength(rows); i++)
-        if (llList2String(rows, i) != "") n++;
-    return n;
-}
 // deed row i from linkset data: [name, type, price, group]
 list deedRow(integer i) {
     return llParseString2List(llLinksetDataRead("deed" + (string)i),
@@ -166,14 +161,16 @@ string plField(key id, integer f) {
     }
     return "";
 }
-// row index of a player in the mirror; -1 if absent
+// a player's engine LIST INDEX in the mirror (row * 6); the own CSV
+// the engine writes stores these list indices, not row numbers, so
+// pairVal(ownCsv, sp) matches this directly; -1 if absent
 integer rowOfKey(key id) {
     list rows = llParseString2List(gPlCsv, [";"], []);
     integer i;
     for (i = 0; i < llGetListLength(rows); i++) {
         list r = llParseString2List(llList2String(rows, i), [","], []);
         if (llGetListLength(r) == 6 && (key)llList2String(r, 0) == id)
-            return i;
+            return i * 6;
     }
     return -1;
 }
@@ -214,28 +211,6 @@ ownerMenu(key id) {
     showWin(id, titleName() + " owner menu",
             ["Free Memory", "Dump State", "Dice Test",
              "Calibrate", "End Game", "Reset"]);
-}
-// "Deeds": the player's properties with house counts, read straight
-// from the ownership and houses linkset keys (no engine round trip)
-deedsSay(key id) {
-    integer pRow = rowOfKey(id);
-    if (pRow < 0) return;
-    string ownCsv = llLinksetDataRead("own");
-    string hsCsv = llLinksetDataRead("houses");
-    string s = "";
-    integer i;
-    for (i = 0; i < 40; i++) {
-        if (pairVal(ownCsv, i) == pRow) {
-            if (s != "") s += ", ";
-            s += llList2String(deedRow(i), 0);
-            integer h = pairVal(hsCsv, i);
-            if (h >= 5) s += " (hotel)";
-            else if (h > 0) s += " (" + (string)h + " houses)";
-        }
-    }
-    if (s == "") llInstantMessage(id, "You own no deeds yet.");
-    else llInstantMessage(id, "Your deeds: " + s);
-    mainWin(id, (integer)plField(id, 2), (integer)plField(id, 4));
 }
 // the build window: eligible spaces are full color groups owned by the
 // player with fewer than 5 houses (same rules the engine enforced)
@@ -311,33 +286,6 @@ calPoint(vector point) {
         memSay("calibrated");
     }
 }
-// the owner "Dump State" print, formatted here from the raw fields
-dumpPrint(string pl, string own, string hs, string cur,
-          string ing, string mem) {
-    string s = "Players:";
-    list rows = llParseString2List(pl, [";"], []);
-    integer i;
-    for (i = 0; i < llGetListLength(rows); i++) {
-        list r = llParseString2List(llList2String(rows, i), [","], []);
-        if (llGetListLength(r) == 6) {
-            s += " " + llList2String(r, 1) + " L$" + llList2String(r, 2);
-            if (llList2String(r, 5) == "0") s += " (out)";
-            s += ";";
-        }
-    }
-    llOwnerSay(s);
-    if (ing == "1") {
-        list r = llParseString2List(
-            llList2String(llParseString2List(pl, [";"], []),
-                          (integer)cur), [","], []);
-        llOwnerSay("In game. Turn: " + llList2String(r, 1) +
-                   ". Owned spaces: " + (string)nRows(own) +
-                   ", houses: " + (string)nRows(hs) + ".");
-    } else
-        llOwnerSay("No game running. Seated: " + (string)nRows(pl) + ".");
-    llOwnerSay("Free memory: " + mem + " bytes.");
-}
-
 // deck keys ("chance"/"chest") to display names (engine v0.8 passes
 // keys, not names; all display text lives here)
 string deckName(string dk) {
@@ -374,8 +322,15 @@ string txt(string code, string args) {
     if (code == "forsale") return a0 + " is for sale for L$" + a1 + ".";
     if (code == "noafford")
         return a0 + " cannot afford " + a1 + " and passes.";
+    if (code == "aucbuys")
+        return a0 + " wins " + a1 + " at auction for L$" + a2 + "!";
+    if (code == "aucnone")
+        return "No bids for " + a0 + "; it stays with the bank.";
+    if (code == "nobanker")
+        return "The Board Banker script is missing from the root " +
+               "prim, so cards and auctions are off. Add it and reset.";
+
     if (code == "rent") return a0 + " pays L$" + a1 + " rent to " + a2 + ".";
-    if (code == "card") return a0 + ": " + a1;
     if (code == "jailfirst") return "Use your jail options first.";
     if (code == "rolls")
         return a0 + " rolls " + a1 + " + " + a2 + " = " +
@@ -467,35 +422,6 @@ handleCmd(string cmd) {
         llOwnerSay(txt(llList2String(f, 1), tail(f, 2)));
         return;
     }
-    if (verb == "STATUS") {
-        string s = "Players:";
-        list rows = llParseString2List(gPlCsv, [";"], []);
-        integer i;
-        for (i = 0; i < llGetListLength(rows); i++) {
-            list r = llParseString2List(llList2String(rows, i), [","], []);
-            if (llGetListLength(r) == 6)
-                s += " " + llList2String(r, 1) + ": L$" +
-                     llList2String(r, 2);
-        }
-        llWhisper(0, s);
-        return;
-    }
-    if (verb == "DRAW") {
-        string dk = llList2String(f, 1);       // "chance" or "chest"
-        key who = (key)llList2String(f, 2);
-        list deck = llParseString2List(llLinksetDataRead(dk), [","], []);
-        if (llGetListLength(deck) == 0)
-            sendE("EV|CARD|" + (string)who + "|");
-        else {
-            integer pick = (integer)llFrand((float)llGetListLength(deck));
-            list card = llParseString2List(llList2String(deck, pick),
-                                            ["|"], []);
-            string dn = deckName(dk);
-            llWhisper(0, txt("card", dn + "|" + llList2String(card, 0)));
-            sendE("EV|CARD|" + (string)who + "|" + llList2String(card, 1));
-        }
-        return;
-    }
     if (verb == "DLG") {
         // v0.8.3: this script owns the button sets (the engine
         // sends only DLG|ctx|id|text).
@@ -542,7 +468,8 @@ press(key id, string msg) {
         else if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
         else if (msg == "Build") openBuild(id);
         else if (msg == "Status") sendE("EV|STATUS|" + (string)id + "|");
-        else if (msg == "Deeds") deedsSay(id);
+        else if (msg == "Deeds")
+            llMessageLinked(LINK_THIS, 7405, "DEEDS|" + (string)id, "");
         else if (msg == "Owner" && id == llGetOwner()) ownerMenu(id);
     } else if (gCtx == "jail") {
         if (msg == "Pay L$50") sendE("EV|JAILPAY|" + (string)id + "|");
@@ -567,12 +494,7 @@ press(key id, string msg) {
         else if (msg == "Pass") sendE("EV|PASS|" + (string)id + "|");
     } else if (gCtx == "owner") {
         if (msg == "Dump State") {
-            dumpPrint(llLinksetDataRead("players"),
-                      llLinksetDataRead("own"),
-                      llLinksetDataRead("houses"),
-                      llLinksetDataRead("cur"),
-                      llLinksetDataRead("ingame"),
-                      (string)llGetFreeMemory());
+            llMessageLinked(LINK_THIS, 7405, "DUMP", "");
             return;
         }
         if (msg == "Calibrate") { calStart(); return; }

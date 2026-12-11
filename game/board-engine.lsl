@@ -1,5 +1,12 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.6
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.7
+// v0.9.7: the banker split. Card draws, Status, Deeds, Dump State
+// and the new property auctions move to the Board Banker script
+// (num 7405); the engine keeps only the rules: passing on or being
+// unable to afford an unowned property starts an auction among the
+// alive players (L$10 bid steps, 30 s prompt windows, the turn
+// timeout pauses while gAuctWait holds), and EV|AUCW / EV|AUCN
+// settle the sale. End Game and Reset also send AUCTSTOP.
 // v0.9.6: the current player's window pops automatically at
 // turn start, touching the board out of turn opens a wait
 // window with a Leave option, Leave during a game forfeits
@@ -95,6 +102,8 @@
 //                             STATUS (UI prints players from its mirror),
 //                             DRAW|deck|key (UI draws that deck and
 //                             returns the effect as EV|CARD)
+//   num 7405  engine -> banker  DRAW|deck|key, STATUS|key,
+//                             DEEDS|key, DUMP, AUCT|space, AUCTSTOP
 //   num 7404  UI -> engine  EV|sem|key|arg
 //                             (interpreted dialog press; sem CARD applies
 //                             a drawn card's effect), TOUCH|link|key,
@@ -161,6 +170,7 @@ integer DECK_NONE = 0;
 integer DECK_FATE = 1;
 integer DECK_FUND = 2;
 integer gCardWait = DECK_NONE; integer gCardRow = 0;
+integer gAuctWait = 0;              // space + 1 while an auction runs
 integer gChanceLink = 0;   // deck prim link numbers (0 = not linked)
 integer gChestLink  = 0;
 
@@ -305,6 +315,10 @@ integer countType(integer pRow, integer type) {
 // num 7403 = engine to UI, num 7404 = UI to engine.
 sendU(string cmd) {
     llMessageLinked(LINK_THIS, 7403, cmd, "");
+}
+// num 7405 = engine to banker (cards, status, deeds, dump, auctions)
+sendB(string cmd) {
+    llMessageLinked(LINK_THIS, 7405, cmd, "");
 }
 sayC(string c, string a) {
     if (a == "") sendU("SAYC|" + c);
@@ -451,6 +465,12 @@ beginTurn() {
     memSay("turn");
 }
 endTurn() {
+    // a turn cannot end under a live auction (Leave, bankruptcy):
+    // kill it first so its dialogs and its AUCW/AUCN answer arrive dead
+    if (gAuctWait > 0) {
+        gAuctWait = 0;
+        sendB("AUCTSTOP");
+    }
     integer pRow = gCur;
     integer jailLeft = llList2Integer(gPlayers, pRow+4);
     if (jailLeft > 0)
@@ -486,6 +506,8 @@ endGame() {
     gPlayers = []; gOwnership = []; gHouses = [];
     gCur = 0;
     gInGame = FALSE;
+    gAuctWait = 0;
+    sendB("AUCTSTOP");              // kill a running auction
     clearKeys();
     sendSync();                 // UI mirror re-reads the now-empty keys
     sendR("POOFALL");           // renderer sweeps dice, pebbles and markers
@@ -538,6 +560,30 @@ forfeit(integer pRow) {
     if (gCur == pRow) { endTurn(); return; }
 }
 
+// is the Board Banker script present? Cards and auctions need it.
+integer hasBanker() {
+    return llGetInventoryType("Board Banker") == INVENTORY_SCRIPT;
+}
+// how many players are still alive
+integer aliveCount() {
+    integer n = 0;
+    integer i;
+    for (i = 0; i < llGetListLength(gPlayers); i += 6)
+        if (llList2Integer(gPlayers, i+5) != 0) n++;
+    return n;
+}
+// hand an unowned space to the banker's auction machine. The banker
+// returns EV|AUCW (sold) or EV|AUCN (no sale) and the turn ends there;
+// gAuctWait holds the space and pauses the turn timeout meanwhile.
+// Without a banker, or with nobody to bid against, the turn just ends.
+startAuction(integer space) {
+    if (!hasBanker() || aliveCount() <= 1) {
+        endTurn();
+        return;
+    }
+    gAuctWait = space + 1;
+    sendB("AUCT|" + (string)space);
+}
 landOn(integer pRow, integer space, integer roll) {
     key pid = llList2Key(gPlayers, pRow);
     string nm = llList2String(gPlayers, pRow+1);
@@ -574,7 +620,8 @@ landOn(integer pRow, integer space, integer roll) {
             uDialog("buy", pid, nmS + "," + (string)price);
         } else {
             sayC("noafford", nm + "|" + nmS);
-            saveState(); endTurn();
+            saveState();
+            startAuction(space);
         }
         return;
     }
@@ -704,6 +751,7 @@ startGame() {
 
 // owner "Reset": wipes the game-state keys only; the table keys stay
 doReset() {
+    sendB("AUCTSTOP");              // kill a running auction
     clearKeys();
     ownC("cleared", "");
     memSay("reset");
@@ -771,7 +819,7 @@ uEvent(key id, string sem, string arg) {
         doRoll(pRow);
     }
     else if (sem == "STATUS") {
-        sendU("STATUS");
+        sendB("STATUS|" + (string)id);
         sendMMain(id, pRow);
     }
     else if (sem == "BUY") {
@@ -784,7 +832,8 @@ uEvent(key id, string sem, string arg) {
             saveState(); endTurn();
         } else { tellC(id, "cantafford", ""); endTurn(); }
     }
-    else if (sem == "PASS") endTurn();
+    else if (sem == "PASS")
+        startAuction(llList2Integer(gPlayers, pRow+3));
     else if (sem == "JAILPAY") {
         if (spend(pRow, JAIL_FINE)) {
             gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
@@ -801,6 +850,38 @@ uEvent(key id, string sem, string arg) {
         } else { sayC("nodoubles", ""); saveState(); endTurn(); }
     }
     else if (sem == "BUILD") buildHouse(pRow, (integer)arg);
+    // banker auction results; gAuctWait gates stale messages and
+    // holds the auctioned space + 1 until the sale settles
+    else if (sem == "AUCW") {
+        if (gAuctWait == 0) return;
+        integer aSpace = gAuctWait - 1;
+        list f = llParseString2List(arg, ["|"], []);
+        integer aAmt = (integer)llList2String(f, 1);
+        integer aRow = findPlayer(id);
+        gAuctWait = 0;
+        if (aRow < 0 || llList2Integer(gPlayers, aRow+5) == 0 ||
+            aAmt < 0 || aAmt > llList2Integer(gPlayers, aRow+2)) {
+            sayC("aucnone", deedName(aSpace));
+            endTurn();
+            return;
+        }
+        if (aAmt > 0) {
+            spend(aRow, aAmt);
+            gOwnership += [aSpace, aRow];
+            sayC("aucbuys", llList2String(gPlayers, aRow+1) + "|" +
+                 deedName(aSpace) + "|" + (string)aAmt);
+            saveState();
+            sendSync();
+        } else sayC("aucnone", deedName(aSpace));
+        endTurn();
+    }
+    else if (sem == "AUCN") {
+        if (gAuctWait == 0) return;
+        integer aSp2 = (integer)arg;
+        gAuctWait = 0;
+        sayC("aucnone", deedName(aSp2));
+        endTurn();
+    }
 }
 // touch relay: ln = link number (the UI runs calibration itself and
 // sends no position, so this is purely game routing)
@@ -821,7 +902,13 @@ uTouch(integer ln, key id) {
                 gCardWait = DECK_NONE;
                 sayC("draws", llList2String(gPlayers, pRow+1) + "|" +
                      deckKeyOf(deck));
-                sendU("DRAW|" + deckKeyOf(deck) + "|" + (string)id);
+                if (hasBanker())
+                    sendB("DRAW|" + deckKeyOf(deck) + "|" + (string)id);
+                else {
+                    // a missing banker cannot hang the turn on a card
+                    sayC("nobanker", "");
+                    endTurn();
+                }
             }
             return;
         }
@@ -937,7 +1024,8 @@ default {
             if (deedRow(39) != "") tryBoot();
             return;
         }
-        if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0) {
+        if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0 &&
+            gAuctWait == 0) {
             gTurnTick--;
             if (gTurnTick == 0) {
                 if (gCardWait != DECK_NONE) {
@@ -948,7 +1036,13 @@ default {
                     key who = llList2Key(gPlayers, gCardRow);
                     gCardWait = DECK_NONE;
                     sayC("cardtimeout", llList2String(gPlayers, gCur+1));
-                    sendU("DRAW|" + deckKeyOf(deck) + "|" + (string)who);
+                    if (hasBanker())
+                        sendB("DRAW|" + deckKeyOf(deck) + "|" +
+                              (string)who);
+                    else {
+                        sayC("nobanker", "");
+                        endTurn();
+                    }
                 } else {
                     sayC("turntimeout", llList2String(gPlayers, gCur+1));
                     endTurn();
