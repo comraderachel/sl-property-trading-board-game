@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.5
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.6
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -34,13 +34,18 @@
 //                     fallback ONLY when the key is empty, so a live
 //                     calibration is NEVER clobbered
 //
-// Commands FROM the engine (llMessageLinked num 7403, pipe-separated):
-//   SAY|text                  whisper the text on channel 0
-//   TELL|key|text             instant-message one agent
-//   OWNSAY|text               llOwnerSay to the owner
-//   DLG|ctx|key|text|btn;btn  engine window: join, buy, owner menu
+// Commands FROM the engine (llMessageLinked num 7403, pipe-separated).
+// Narration arrives BY CODE, not as text: this script owns every
+// sentence template (see txt() below), so the engine script compiles
+// with no resident-facing strings at all.
+//   SAYC|code|args            whisper the rendered text on channel 0
+//   TELLC|key|code|args       instant-message one agent
+//   OWNC|code|args            llOwnerSay to the owner
+//   DLG|ctx|key|data|btn;btn  engine window: join, buy, owner menu
+//                             (the title is rendered here from ctx)
 //   MMAIN|key|money|jail      open the player's main or jail window
 //   SYNC|players|cur|ingame   state mirror (players CSV, turn, flag)
+//   STATUS                    print the players from the mirror
 //   CALSTART                  run the calibration capture
 //   DUMP|players|own|houses|cur|ingame|mem
 //                             print the owner state summary
@@ -96,6 +101,20 @@ sendE(string cmd) {
 // text itself contained
 string tail(list f, integer a) {
     return llDumpList2String(llList2List(f, a, -1), "|");
+}
+// the game title: the "title" linkset key (seeded from the notecard)
+// or the board root prim's own name
+string titleName() {
+    string t = llLinksetDataRead("title");
+    if (t == "") t = llGetObjectName();
+    return t;
+}
+// the jail place name: the "jail" linkset key (seeded from the
+// notecard) or the generic word if it is missing
+string jailName() {
+    string j = llLinksetDataRead("jail");
+    if (j == "") j = "jail";
+    return j;
 }
 // count non-empty rows in a CSV that the engine wrote ("a,b;a,b;")
 integer nRows(string csv) {
@@ -153,17 +172,13 @@ showWin(key id, string text, list btns) {
 mainWin(key id, integer money, integer jail) {
     if (jail > 0) {
         gCtx = "jail";
-        string jn = llLinksetDataRead("jail");
-        if (jn == "") jn = "jail";
-        showWin(id, "In " + jn + " (" + (string)jail +
+        showWin(id, "In " + jailName() + " (" + (string)jail +
                     " turns left).",
                 ["Pay L$50", "Roll for doubles"]);
         return;
     }
     gCtx = "main";
-    string t = llLinksetDataRead("title");
-    if (t == "") t = llGetObjectName();
-    showWin(id, t + ". Money: L$" + (string)money,
+    showWin(id, titleName() + ". Money: L$" + (string)money,
             ["Roll", "Build", "Status"]);
 }
 // the build window: eligible spaces are full color groups owned by the
@@ -257,6 +272,100 @@ dumpPrint(string pl, string own, string hs, string cur,
     llOwnerSay("Free memory: " + mem + " bytes.");
 }
 
+// narrate a code from the engine: every sentence template lives here,
+// args are the pipe-joined values the engine passed with the code
+string txt(string code, string args) {
+    list a = llParseString2List(args, ["|"], []);
+    string a0 = llList2String(a, 0);
+    string a1 = llList2String(a, 1);
+    string a2 = llList2String(a, 2);
+    if (code == "turn") return a0 + "'s turn.";
+    if (code == "injail")
+        return "You are in " + jailName() + " for " + a0 +
+               " more turn(s). Touch the board for your options.";
+    if (code == "yourturn")
+        return "Your turn. Touch the board and choose Roll.";
+    if (code == "gameover") return "Game over! " + a0 + " wins!";
+    if (code == "newgame") return "Touch the board to start a new game.";
+    if (code == "bankrupt") return a0 + " is bankrupt and leaves the game.";
+    if (code == "luck") return "Better luck next time.";
+    if (code == "pays") return a0 + " pays L$" + a1 + ".";
+    if (code == "collects") return a0 + " collects L$" + a1 + ".";
+    if (code == "sentjail") return "Sent to " + jailName() + "!";
+    if (code == "lands") return a0 + " lands on " + a1 + ".";
+    if (code == "drawfate")
+        return "Touch the Fate deck to draw your card.";
+    if (code == "drawfund")
+        return "Touch the Community Fund deck to draw your card.";
+    if (code == "tax") return a0 + " pays L$" + a1 + " tax.";
+    if (code == "gotojail") return "Go directly to " + jailName() + "!";
+    if (code == "forsale") return a0 + " is for sale for L$" + a1 + ".";
+    if (code == "noafford")
+        return a0 + " cannot afford " + a1 + " and passes.";
+    if (code == "rent") return a0 + " pays L$" + a1 + " rent to " + a2 + ".";
+    if (code == "card") return a0 + ": " + a1;
+    if (code == "jailfirst") return "Use your jail options first.";
+    if (code == "rolls")
+        return a0 + " rolls " + a1 + " + " + a2 + " = " +
+               (string)((integer)a1 + (integer)a2) + ".";
+    if (code == "doubles")
+        return "Three doubles in a row, straight to " + jailName() + "!";
+    if (code == "go") return a0 + " passes GO and collects L$" + a1 + ".";
+    if (code == "hashotel") return "That space already has a hotel.";
+    if (code == "evenbuild")
+        return "Build evenly: " + a0 + " has fewer houses.";
+    if (code == "nomoney") return "Not enough money.";
+    if (code == "builds")
+        return a0 + " builds on " + a1 + " for L$" + a2 + ".";
+    if (code == "needplayers") return "Not enough players yet.";
+    if (code == "begins")
+        return "The game begins! Everyone starts on GO with L$" + a0 + ".";
+    if (code == "cleared") return "Game state cleared. Resetting script.";
+    if (code == "freemem") return "Free script memory: " + a0 + " bytes.";
+    if (code == "dicetest") return "Dice test: " + a0 + " + " + a1;
+    if (code == "nogame") return "No game running.";
+    if (code == "notturn") return "It is not your turn.";
+    if (code == "buys") return a0 + " buys " + a1 + "!";
+    if (code == "cantafford") return "You cannot afford it.";
+    if (code == "leavesjail")
+        return a0 + " pays L$50 and leaves " + jailName() + ".";
+    if (code == "jailroll") return "Jail roll: " + a0 + " + " + a1;
+    if (code == "nodoubles") return "No doubles.";
+    if (code == "nocard") return "No card to draw right now.";
+    if (code == "wrongdeck")
+        return "The card to draw is from the " + a0 + " deck.";
+    if (code == "otherdraws") return a0 + " draws from that deck.";
+    if (code == "draws") return a0 + " draws from the " + a1 + " deck.";
+    if (code == "inprogress") return "A game is in progress.";
+    if (code == "eliminated") return "You were eliminated.";
+    if (code == "touchdeck")
+        return "Touch the " + a0 + " deck to draw your card.";
+    if (code == "seated") return "You are already seated.";
+    if (code == "full") return "Table is full.";
+    if (code == "joins") return a0 + " joins the game (" + a1 + " seated).";
+    if (code == "nodie")
+        return "WARNING: inventory object \"Die\" (die script inside) " +
+               "is missing; dice will not appear.";
+    if (code == "nopebble")
+        return "WARNING: inventory object \"Player Pebble\" (token " +
+               "script inside) is missing; player pieces will not appear.";
+    if (code == "nomarker")
+        return "WARNING: inventory object \"Marker\" (marker script " +
+               "inside) is missing; builds will not render.";
+    if (code == "nodecks")
+        return "WARNING: no card deck prims found. Link two prims named " +
+               "with \"Fate\" and \"Fund\"; card draws fall back to " +
+               "nothing until then.";
+    if (code == "resume") return "Resuming game in progress.";
+    if (code == "ready")
+        return titleName() + " ready. Touch to join. Owner: channel 1, " +
+               "say 'menu' for the owner menu.";
+    if (code == "cardtimeout")
+        return a0 + " ran out of time; the card is drawn for them.";
+    if (code == "turntimeout") return a0 + " ran out of time.";
+    return "";
+}
+
 // ---------- command parser ---------------------------------------------------
 handleCmd(string cmd) {
     list f = llParseString2List(cmd, ["|"], []);
@@ -268,9 +377,43 @@ handleCmd(string cmd) {
         return;
     }
     if (verb == "OWNSAY") { llOwnerSay(tail(f, 1)); return; }
+    if (verb == "SAYC") {
+        llWhisper(0, txt(llList2String(f, 1), tail(f, 2)));
+        return;
+    }
+    if (verb == "TELLC") {
+        key av = (key)llList2String(f, 1);
+        if (av != NULL_KEY)
+            llInstantMessage(av, txt(llList2String(f, 2), tail(f, 3)));
+        return;
+    }
+    if (verb == "OWNC") {
+        llOwnerSay(txt(llList2String(f, 1), tail(f, 2)));
+        return;
+    }
+    if (verb == "STATUS") {
+        string s = "Players:";
+        list rows = llParseString2List(gPlCsv, [";"], []);
+        integer i;
+        for (i = 0; i < llGetListLength(rows); i++) {
+            list r = llParseString2List(llList2String(rows, i), [","], []);
+            if (llGetListLength(r) == 6)
+                s += " " + llList2String(r, 1) + ": L$" +
+                     llList2String(r, 2);
+        }
+        llWhisper(0, s);
+        return;
+    }
     if (verb == "DLG") {
         gCtx = llList2String(f, 1);
-        showWin((key)llList2String(f, 2), llList2String(f, 3),
+        string dt = llList2String(f, 3);
+        if (gCtx == "buy") {
+            list b = llParseString2List(dt, [","], []);
+            dt = "Buy " + llList2String(b, 0) + " for L$" +
+                 llList2String(b, 1) + "?";
+        } else if (gCtx == "owner") dt = titleName() + " owner menu";
+        else if (gCtx == "join") dt = "Start the game?";
+        showWin((key)llList2String(f, 2), dt,
                 llParseString2List(llList2String(f, 4), [";"], []));
         return;
     }
