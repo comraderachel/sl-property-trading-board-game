@@ -56,6 +56,6 @@ Two folders: `game/` holds the scripts that run the game (the three board script
 
 ## Status
 
-Alpha, work in progress. Engine v0.5.2, data+UI v0.5, renderer v0.1. The engine script's memory budget is the reason for the three-script split: it exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out. It now compiles with roughly 9.6 KB free. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
+Alpha, work in progress. Engine v0.5.3, data+UI v0.5, renderer v0.1. The engine script's memory budget is the reason for the three-script split: it exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out. It now compiles with roughly 9.6 KB free. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
 
 Contact in world: rachel.possum

@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.5.2
+// LUSKWOOD BOARD - GAME ENGINE  v0.5.3
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -142,6 +142,7 @@ string playersCsv() {
     return s;
 }
 saveState() {
+    integer i;
     llLinksetDataWrite("players", playersCsv());
     llLinksetDataWrite("cur", (string)gCur);
     llLinksetDataWrite("ingame", (string)gInGame);
