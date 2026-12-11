@@ -1,5 +1,10 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.2
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.3
+// v0.9.3: dialog BUTTONS no longer travel over the link message. The
+// engine sends only DLG|ctx|id|text and the UI script owns the button
+// sets (it already owned the window titles). This removes the button
+// transport that failed in world (dialogs rendered with an empty
+// button list and the viewer fell back to a single OK button).
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
@@ -305,9 +310,8 @@ memSay(string tag) {
 // show a dialog: the UI arms its dialog listen, shows the buttons and
 // interprets the press itself (engine-initiated windows: join, buy,
 // owner menu); ctx tells the UI which window it is
-uDialog(string ctx, key id, string text, list btns) {
-    sendU("DLG|" + ctx + "|" + (string)id + "|" + text + "|" +
-          llDumpList2String(btns, ";"));
+uDialog(string ctx, key id, string text) {
+    sendU("DLG|" + ctx + "|" + (string)id + "|" + text);
 }
 // push a light state mirror to the UI (players, current row, in-game
 // flag): the UI needs it for its build menu and status windows
@@ -510,8 +514,7 @@ landOn(integer pRow, integer space, integer roll) {
     if (owner < 0) {
         if (llList2Integer(gPlayers, pRow+2) >= price) {
             tellC(pid, "forsale", nmS + "|" + (string)price);
-            uDialog("buy", pid, nmS + "," + (string)price,
-                    ["Buy", "Pass"]);
+            uDialog("buy", pid, nmS + "," + (string)price);
         } else {
             sayC("noafford", nm + "|" + nmS);
             saveState(); endTurn();
@@ -772,7 +775,7 @@ uTouch(integer ln, key id, string pos) {
         if (findPlayer(id) >= 0) {
             // seated, no game yet: the seat window (Leave / Start, more
             // choices can be added later)
-            uDialog("seat", id, "", ["Leave", "Start"]);
+            uDialog("seat", id, "");
             return;
         }
         if (playerCount() >= MAX_PLAYERS) {
@@ -783,7 +786,7 @@ uTouch(integer ln, key id, string pos) {
         sayC("joins", llKey2Name(id) + "|" + (string)playerCount());
         sendSync();
         if (playerCount() >= MIN_PLAYERS)
-            uDialog("join", id, "", ["Start", "Wait"]);
+            uDialog("join", id, "");
     }
 }
 

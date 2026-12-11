@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.2
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.3
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -471,18 +471,30 @@ handleCmd(string cmd) {
         return;
     }
     if (verb == "DLG") {
+        // v0.8.3: this script owns the button sets (the engine sends
+        // only DLG|ctx|id|text). DBG prints the raw command so any
+        // dialog problem is visible in owner chat; remove when the
+        // dialogs are confirmed solid.
+        llOwnerSay("DBG DLG " + cmd + " | mem " +
+                   (string)llGetFreeMemory());
         gCtx = llList2String(f, 1);
         string dt = llList2String(f, 3);
+        list b = [];
         if (gCtx == "buy") {
-            list b = llParseString2List(dt, [","], []);
-            dt = "Buy " + llList2String(b, 0) + " for L$" +
-                 llList2String(b, 1) + "?";
-        } else if (gCtx == "owner") dt = titleName() + " owner menu";
-        else if (gCtx == "join") dt = "Start the game?";
-        else if (gCtx == "seat")
+            list p = llParseString2List(dt, [","], []);
+            dt = "Buy " + llList2String(p, 0) + " for L$" +
+                 llList2String(p, 1) + "?";
+            b = ["Buy", "Pass"];
+        } else if (gCtx == "owner") {
+            dt = titleName() + " owner menu";
+        } else if (gCtx == "join") {
+            dt = "Start the game?";
+            b = ["Start", "Wait"];
+        } else if (gCtx == "seat") {
             dt = "Leave the table or start the game?";
-        showWin((key)llList2String(f, 2), dt,
-                llParseString2List(llList2String(f, 4), [";"], []));
+            b = ["Leave", "Start"];
+        }
+        showWin((key)llList2String(f, 2), dt, b);
         return;
     }
     if (verb == "MMAIN") {
