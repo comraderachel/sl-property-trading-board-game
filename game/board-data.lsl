@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.7
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.7.1
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -95,6 +95,11 @@ integer gFateN = 0;         // Fate cards seen
 integer gFundN = 0;         // Community Fund cards seen
 
 // ---------- UI helpers (defined before first use) ---------------------------
+// free-memory checkpoint at major state changes (owner-only debug
+// aid); same "MEM <tag> <bytes>" format as the boot/ready lines
+memSay(string tag) {
+    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+}
 sendE(string cmd) {
     llMessageLinked(LINK_THIS, 7404, cmd, "");
 }
@@ -229,6 +234,7 @@ calStart() {
     llLinksetDataWrite("coords", "");
     llOwnerSay("CALIBRATION: touch each of the 40 spaces in board order, " +
                "starting at GO. 0/40 recorded.");
+    memSay("calstart");
 }
 calPoint(vector point) {
     vector off = (point - llGetRootPosition()) / llGetRootRotation();
@@ -244,6 +250,7 @@ calPoint(vector point) {
         llMessageLinked(LINK_THIS, 7401, "RELOAD", "");
         llOwnerSay("Calibration complete. Tokens, houses and hotels now " +
                    "render on the art.");
+        memSay("calibrated");
     }
 }
 // the owner "Dump State" print, formatted here from the raw fields
@@ -545,6 +552,7 @@ ncFinish() {
     llOwnerSay("Board Data: seeded " + (string)llGetListLength(gDeedBuf) +
                " spaces, " + (string)gFateN + " Fate cards and " +
                (string)gFundN + " Community Fund cards.");
+    memSay("seeded");
     // ---- coordinate fallback: only when never calibrated -------------------
     // The 2026-12-10 probe capture (board 0.6x0.6) scaled by 5/3 for the
     // 1x1x0.01 resize. A live calibration in "coords" always wins; this
@@ -610,6 +618,7 @@ default {
         // 3. start the notecard read (async; the dataserver event
         // finishes it and seeds the tables)
         ncStart();
+        memSay("boot");
     }
     on_rez(integer p) { llResetScript(); }
     // the notecard reader: one line per callback, EOF ends the read

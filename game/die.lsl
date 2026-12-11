@@ -1,6 +1,6 @@
 
 // ============================================================================
-// LUSKWOOD BOARD - DIE  v0.1
+// LUSKWOOD BOARD - DIE  v0.1.1
 // Goes inside the "Die" object in the board root inventory. The board
 // temp-rezzes two of them (same object, rezzed twice) when the game
 // starts, with its dialog channel as the rez param.
@@ -34,6 +34,11 @@ integer gFrameMs = 80;   // tumble frame delay
 list gDieAxes = [<-1.0, 0.0, 0.0>, <0.0, -1.0, 0.0>, <0.0, 0.0, -1.0>,
                  <1.0, 0.0, 0.0>, <0.0, 0.0, 1.0>, <0.0, 1.0, 0.0>];
 
+// free-memory checkpoint at major state changes (owner-only debug
+// aid); same "MEM <tag> <bytes>" format as the boot/ready lines
+memSay(string tag) {
+    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+}
 showFace(integer face) {
     if (face < 1 || face > 6) return;
     vector axis = llList2Vector(gDieAxes, face - 1);
@@ -47,6 +52,7 @@ default {
         gCh = param;
         llSetPrimitiveParams([PRIM_TEMP_ON_REZ, TRUE]);
         llListen(gCh, "", NULL_KEY, "");
+        memSay("rez");
     }
     listen(integer ch, string name, key id, string msg) {
         if (ch != gCh) return;
@@ -62,6 +68,7 @@ default {
                 llSleep(gFrameMs / 1000.0);
             }
             showFace(v);
+            memSay("roll");
         } else if (llSubStringIndex(msg, "FACE|") == 0) {
             showFace((integer)llDeleteSubString(msg, 0, 4));
         } else if (msg == "POOF") llDie();

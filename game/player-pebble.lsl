@@ -1,6 +1,6 @@
 
 // ============================================================================
-// LUSKWOOD BOARD - PEBBLE MOVER  v0.2
+// LUSKWOOD BOARD - PEBBLE MOVER  v0.2.1
 // Goes inside the "Player Pebble" object in the board root inventory.
 // The board temp-rezzes one pebble per player with its dialog channel as
 // the rez param; the pebble then obeys only that board.
@@ -25,6 +25,11 @@
 key     gBoard = NULL_KEY;
 integer gCh = 0;
 
+// free-memory checkpoint at major state changes (owner-only debug
+// aid); same "MEM <tag> <bytes>" format as the boot/ready lines
+memSay(string tag) {
+    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+}
 default {
     // NO llResetScript here: a reset wipes gCh, and code after llResetScript
     // never runs, so the rez param would be lost forever. Temp-rez objects
@@ -34,6 +39,7 @@ default {
         gCh = param;
         llSetPrimitiveParams([PRIM_TEMP_ON_REZ, TRUE]);
         llListen(gCh, "", NULL_KEY, "");
+        memSay("rez");
     }
     listen(integer ch, string name, key id, string msg) {
         if (ch != gCh) return;
@@ -42,7 +48,10 @@ default {
         if (id != gBoard) return;
         if (llSubStringIndex(msg, "MOVE|") == 0) {
             vector pos = (vector)llDeleteSubString(msg, 0, 4);
-            if (pos != ZERO_VECTOR) llSetPos(pos);
+            if (pos != ZERO_VECTOR) {
+                llSetPos(pos);
+                memSay("move");
+            }
         } else if (llSubStringIndex(msg, "COLOR|") == 0) {
             llSetColor((vector)llDeleteSubString(msg, 0, 5), ALL_SIDES);
         } else if (msg == "POOF") llDie();

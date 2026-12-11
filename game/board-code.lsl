@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.7.0
+// LUSKWOOD BOARD - GAME ENGINE  v0.7.1
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
@@ -317,6 +317,11 @@ ownC(string c, string a) {
     if (a == "") sendU("OWNC|" + c);
     else sendU("OWNC|" + c + "|" + a);
 }
+// free-memory checkpoint at major state changes (owner-only debug
+// aid); same "MEM <tag> <bytes>" format as the boot/ready lines
+memSay(string tag) {
+    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
+}
 // show a dialog: the UI arms its dialog listen, shows the buttons and
 // interprets the press itself (engine-initiated windows: join, buy,
 // owner menu); ctx tells the UI which window it is
@@ -446,6 +451,7 @@ beginTurn() {
     }
     saveState();
     sendSync();
+    memSay("turn");
 }
 endTurn() {
     integer pRow = gCur;
@@ -473,6 +479,7 @@ endGame() {
     sendR("POOFALL");           // renderer sweeps dice, pebbles and markers
     llSetTimerEvent(0.0);
     sayC("newgame", "");
+    memSay("end");
 }
 
 bankrupt(integer pRow) {
@@ -487,6 +494,7 @@ bankrupt(integer pRow) {
         }
     }
     gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
+    memSay("bankrupt");
     tellC(pid, "luck", "");
     integer alive = 0;
     for (i = 0; i < llGetListLength(gPlayers); i += 6)
@@ -555,6 +563,7 @@ applyCard(integer pRow, string eff) {
     if (llStringLength(eff) < 3) { endTurn(); return; }
     string verb = llGetSubString(eff, 0, 2);
     integer arg = (integer)llDeleteSubString(eff, 0, 2);
+    memSay("card");
     if (verb == "pay") {
         if (!spend(pRow, arg)) { bankrupt(pRow); return; }
         sayC("pays", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
@@ -651,6 +660,7 @@ buildHouse(integer pRow, integer space) {
          deedName(space) + "|" + (string)cost);
     sendR("MARKERS|" + llDumpList2String(gHouses, ","));
     saveState();
+    memSay("build");
 }
 
 // start the game: rez one token per seated player, first player's turn
@@ -662,6 +672,7 @@ startGame() {
     }
     gInGame = TRUE;
     llLinksetDataWrite("ingame", "1");
+    memSay("start");
     sayC("begins", (string)START_MONEY);
     integer i;
     integer space;
@@ -692,6 +703,7 @@ doReset() {
     llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
     llLinksetDataDelete("cur");
     ownC("cleared", "");
+    memSay("reset");
     llResetScript();
 }
 
@@ -861,7 +873,7 @@ tryBoot() {
     if (!gInGame) llSetTimerEvent(0.0);
     sendSync();
     sayC("ready", "");
-    llOwnerSay("MEM ready " + (string)llGetFreeMemory());
+    memSay("ready");
 }
 
 // ---------- default ---------------------------------------------------------
@@ -869,7 +881,7 @@ default {
     state_entry() {
         // free-memory checkpoint right at the start: this number is the
         // compiled script's budget after globals, before any work
-        llOwnerSay("MEM boot " + (string)llGetFreeMemory());
+        memSay("boot");
         if (deedRow(39) != "") tryBoot();
         else {
             llOwnerSay("Waiting for the \"Board Data\" script to seed " +

@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - RENDERER SCRIPT  v0.1
+// LUSKWOOD BOARD - RENDERER SCRIPT  v0.1.1
 // Goes in the ROOT prim as a THIRD script next to "Board Code" (engine)
 // and "Board Data" (tables). Suggested script name: "Board Renderer".
 //
@@ -85,6 +85,11 @@ vector spacePos(integer space, integer nudge) {
     if (llGetListLength(gCoord) != 40) return llGetRootPosition();
     vector off = llList2Vector(gCoord, space) + seatOffset(nudge);
     return llGetRootPosition() + off * llGetRootRotation();
+}
+// free-memory checkpoint at major state changes (owner-only debug
+// aid); same "MEM <tag> <bytes>" format as the boot/ready lines
+memSay(string tag) {
+    llOwnerSay("MEM " + tag + " " + (string)llGetFreeMemory());
 }
 sendO(key k, string m) {
     if (k != NULL_KEY) llRegionSayTo(k, gDialogCh, m);
@@ -199,6 +204,7 @@ handleCmd(string cmd) {
         diceEnsure();   // no dice yet? rez them; FACE| shows on bind
         sendO(gDieK1, "DIE|" + (string)gDie1);
         sendO(gDieK2, "DIE|" + (string)gDie2);
+        memSay("roll");
         return;
     }
     if (verb == "DICESHOW") {
@@ -215,9 +221,10 @@ handleCmd(string cmd) {
         gRunning = TRUE;
         gTempStamp = llGetUnixTime();
         llSetTimerEvent(1.0);
+        memSay("start");
         return;
     }
-    if (verb == "POOFALL") { clearAll(); return; }
+    if (verb == "POOFALL") { clearAll(); memSay("poof"); return; }
     if (verb == "RELOAD") { loadCoords(); return; }
 }
 
@@ -230,6 +237,7 @@ default {
         // ask the engine to re-send the render commands for a running
         // game; if none is running the engine stays silent
         llMessageLinked(LINK_THIS, 7402, "RQ", "");
+        memSay("boot");
     }
     on_rez(integer p) { llResetScript(); }
     // bind freshly rezzed temp objects, in rez order (gRezQueue tags)
