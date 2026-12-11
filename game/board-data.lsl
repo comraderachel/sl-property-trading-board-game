@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.1
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.2
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -388,9 +388,9 @@ string txt(string code, string args) {
     if (code == "eliminated") return "You were eliminated.";
     if (code == "touchdeck")
         return "Touch the " + deckName(a0) + " deck to draw your card.";
-    if (code == "seated") return "You are already seated.";
     if (code == "full") return "Table is full.";
     if (code == "joins") return a0 + " joins the game (" + a1 + " seated).";
+    if (code == "leaves") return a0 + " leaves the game.";
     if (code == "nodie")
         return "WARNING: inventory object \"Die\" (die script inside) " +
                "is missing; dice will not appear.";
@@ -479,6 +479,8 @@ handleCmd(string cmd) {
                  llList2String(b, 1) + "?";
         } else if (gCtx == "owner") dt = titleName() + " owner menu";
         else if (gCtx == "join") dt = "Start the game?";
+        else if (gCtx == "seat")
+            dt = "Leave the table or start the game?";
         showWin((key)llList2String(f, 2), dt,
                 llParseString2List(llList2String(f, 4), [";"], []));
         return;
@@ -521,6 +523,9 @@ press(key id, string msg) {
         gBuildNames = []; gBuildIdx = [];
     } else if (gCtx == "join") {
         if (msg == "Start") sendE("EV|START|" + (string)id + "|");
+    } else if (gCtx == "seat") {
+        if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
+        else if (msg == "Start") sendE("EV|START|" + (string)id + "|");
     } else if (gCtx == "buy") {
         if (msg == "Buy") sendE("EV|BUY|" + (string)id + "|");
         else if (msg == "Pass") sendE("EV|PASS|" + (string)id + "|");

@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.1
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.2
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
@@ -684,6 +684,17 @@ uEvent(key id, string sem, string arg) {
         if (r >= 0 && gInGame) applyCard(r, arg);
         return;
     }
+    // leaving the table: only before the game starts
+    if (sem == "LEAVE") {
+        integer r = findPlayer(id);
+        if (r >= 0 && !gInGame) {
+            sayC("leaves", llList2String(gPlayers, r+1));
+            gPlayers = llDeleteSubList(gPlayers, r, r+5);
+            saveState();
+            sendSync();
+        }
+        return;
+    }
     integer pRow = findPlayer(id);
     if (pRow < 0 || !gInGame || pRow != gCur) {
         if (pRow >= 0) tellC(id, "notturn", "");
@@ -759,7 +770,9 @@ uTouch(integer ln, key id, string pos) {
         sendMMain(id, pRow);
     } else {
         if (findPlayer(id) >= 0) {
-            tellC(id, "seated", "");
+            // seated, no game yet: the seat window (Leave / Start, more
+            // choices can be added later)
+            uDialog("seat", id, "", ["Leave", "Start"]);
             return;
         }
         if (playerCount() >= MAX_PLAYERS) {
