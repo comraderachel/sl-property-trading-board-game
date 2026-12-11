@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.0
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.1
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
@@ -74,7 +74,7 @@
 //                             DRAW|deck|key (UI draws that deck and
 //                             returns the effect as EV|CARD),
 //                             CALSTART (run calibration)
-//   num 7404  UI -> engine  ADM|msg (owner channel), EV|sem|key|arg
+//   num 7404  UI -> engine  EV|sem|key|arg
 //                             (interpreted dialog press; sem CARD applies
 //                             a drawn card's effect), TOUCH|link|
 //                             key|<pos>, SYNCQ (re-send the mirror)
@@ -654,20 +654,10 @@ doReset() {
 }
 
 // ---------- UI input handlers (relay targets for num 7404) -------------------
-// The Board UI script forwards every dialog button press, every owner
-// channel word and every touch here; these are the old listen and
-// touch_start bodies minus the LSL plumbing.
-uAdmin(string msg) {
-    if (msg == "menu") {
-        uDialog("owner", llGetOwner(), "",
-                ["Free Memory", "Dump State", "Dice Test",
-                 "Calibrate", "End Game", "Reset"]);
-    } else if (msg == "calibrate" || msg == "Calibrate") {
-        sendU("CALSTART");
-    } else if (msg == "reset" || msg == "Reset") {
-        doReset();
-    }
-}
+// The Board UI script forwards every dialog button press and every
+// touch here. The owner MENU itself is built by the UI script since
+// v0.9.1 (it owns all dialogs); only the actions that change engine
+// state arrive here as EV|OMEM.
 // semantic events from the UI (EV|sem|key|arg): the UI interpreted its
 // own window, the engine validates against live state and decides
 uEvent(key id, string sem, string arg) {
@@ -682,8 +672,7 @@ uEvent(key id, string sem, string arg) {
         else if (arg == "Dice Test") {
             rollDice();
             sayC("dicetest", (string)gDie1 + "|" + (string)gDie2);
-        } else if (arg == "Calibrate") sendU("CALSTART");
-        else if (arg == "End Game") {
+        } else if (arg == "End Game") {
             if (gInGame) endGame();
             else ownC("nogame", "");
         } else if (arg == "Reset") doReset();
@@ -845,7 +834,6 @@ default {
             if (verb == "EV")
                 uEvent((key)llList2String(f, 2), llList2String(f, 1),
                        llList2String(f, 3));
-            else if (verb == "ADM") uAdmin(llList2String(f, 1));
             else if (verb == "TOUCH")
                 uTouch((integer)llList2String(f, 1),
                        (key)llList2String(f, 2), llList2String(f, 3));

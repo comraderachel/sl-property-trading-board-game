@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.0
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.1
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -52,7 +52,7 @@
 //   CALSTART                  run the calibration capture
 //
 // Events TO the engine (num 7404):
-//   ADM|msg                   owner said a word on the admin channel
+//   (the old ADM relay is gone: menu/calibrate words are handled here)
 //   EV|sem|key|arg            interpreted press: START, ROLL, STATUS,
 //                             BUY, PASS, JAILPAY, JAILROLL, BUILD|sp,
 //                             OMEM|button-text
@@ -184,8 +184,39 @@ mainWin(key id, integer cash, integer jail) {
         return;
     }
     gCtx = "main";
-    showWin(id, titleName() + ". Money: L$" + (string)cash,
-            ["Roll", "Build", "Status"]);
+    list btns = ["Roll", "Build", "Status", "Deeds"];
+    if (id == llGetOwner()) btns += ["Owner"];
+    showWin(id, titleName() + ". Money: L$" + (string)cash, btns);
+}
+// the owner menu window, built here since v0.8.1; presses that change
+// game state still travel to the engine as EV|OMEM
+ownerMenu(key id) {
+    gCtx = "owner";
+    showWin(id, titleName() + " owner menu",
+            ["Free Memory", "Dump State", "Dice Test",
+             "Calibrate", "End Game", "Reset"]);
+}
+// "Deeds": the player's properties with house counts, read straight
+// from the ownership and houses linkset keys (no engine round trip)
+deedsSay(key id) {
+    integer pRow = rowOfKey(id);
+    if (pRow < 0) return;
+    string ownCsv = llLinksetDataRead("own");
+    string hsCsv = llLinksetDataRead("houses");
+    string s = "";
+    integer i;
+    for (i = 0; i < 40; i++) {
+        if (pairVal(ownCsv, i) == pRow) {
+            if (s != "") s += ", ";
+            s += llList2String(deedRow(i), 0);
+            integer h = pairVal(hsCsv, i);
+            if (h >= 5) s += " (hotel)";
+            else if (h > 0) s += " (" + (string)h + " houses)";
+        }
+    }
+    if (s == "") llInstantMessage(id, "You own no deeds yet.");
+    else llInstantMessage(id, "Your deeds: " + s);
+    mainWin(id, (integer)plField(id, 2), (integer)plField(id, 4));
 }
 // the build window: eligible spaces are full color groups owned by the
 // player with fewer than 5 houses (same rules the engine enforced)
@@ -476,6 +507,8 @@ press(key id, string msg) {
         if (msg == "Roll") sendE("EV|ROLL|" + (string)id + "|");
         else if (msg == "Build") openBuild(id);
         else if (msg == "Status") sendE("EV|STATUS|" + (string)id + "|");
+        else if (msg == "Deeds") deedsSay(id);
+        else if (msg == "Owner" && id == llGetOwner()) ownerMenu(id);
     } else if (gCtx == "jail") {
         if (msg == "Pay L$50") sendE("EV|JAILPAY|" + (string)id + "|");
         else if (msg == "Roll for doubles")
@@ -501,9 +534,12 @@ press(key id, string msg) {
                       (string)llGetFreeMemory());
             return;
         }
+        if (msg == "Calibrate") { calStart(); return; }
         sendE("EV|OMEM|" + (string)id + "|" + msg);
     }
-    gCtx = "";
+    // no gCtx wipe here: a press may open the next window (Build,
+    // Deeds, Owner), and every window sets its own gCtx when it opens;
+    // wiping it broke the Build chain before v0.8.1
 }
 
 // ---------- notecard reader ---------------------------------------------------
@@ -645,7 +681,14 @@ default {
     }
     listen(integer ch, string name, key id, string msg) {
         // owner admin channel: forward every word to the engine
-        if (ch == gAdminCh) { sendE("ADM|" + msg); return; }
+        if (ch == gAdminCh) {
+            string m = llToLower(llStringTrim(msg, STRING_TRIM));
+            if (m == "menu") ownerMenu(llGetOwner());
+            else if (m == "calibrate") calStart();
+            else if (m == "reset")
+                sendE("EV|OMEM|" + (string)llGetOwner() + "|Reset");
+            return;
+        }
         // dialog channel: ignore object chatter, one press per window
         if (llGetAgentSize(id) == ZERO_VECTOR) return;
         llListenControl(gDlgLsn, FALSE);
