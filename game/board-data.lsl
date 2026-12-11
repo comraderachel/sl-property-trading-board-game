@@ -1,5 +1,9 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.3
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.4
+// v0.8.4: audit pass. SYNC re-reads the players/cur/ingame linkset
+// keys (the engine sends the bare verb), the TOUCH relay dropped the
+// unused position field, and the dead SAY/TELL/OWNSAY/DUMP/CALSTART
+// verb branches are gone (nothing ever sent them).
 // Goes in the ROOT prim of the board linkset as a SECOND script next to
 // "Board Code" (suggested script name: "Board Data"). This ONE script does
 // two jobs, so the whole board stays at THREE scripts:
@@ -41,22 +45,23 @@
 //   SAYC|code|args            whisper the rendered text on channel 0
 //   TELLC|key|code|args       instant-message one agent
 //   OWNC|code|args            llOwnerSay to the owner
-//   DLG|ctx|key|data|btn;btn  engine window: join, buy, owner menu
-//                             (the title is rendered here from ctx)
+//   DLG|ctx|key|data          engine window: join, buy, seat (the
+//                             title AND the buttons are rendered here
+//                             from ctx)
 //   MMAIN|key|money|jail      open the player's main or jail window
-//   SYNC|players|cur|ingame   state mirror (players CSV, turn, flag)
+//   SYNC                      state mirror: re-read the players/
+//                             cur/ingame linkset keys
 //   STATUS                    print the players from the mirror
 //   DRAW|deck|key             draw one card from the "chance" or "chest"
 //                             deck, whisper it and send the effect back
 //                             to the engine as EV|CARD|key|effect
-//   CALSTART                  run the calibration capture
 //
 // Events TO the engine (num 7404):
 //   (the old ADM relay is gone: menu/calibrate words are handled here)
-//   EV|sem|key|arg            interpreted press: START, ROLL, STATUS,
-//                             BUY, PASS, JAILPAY, JAILROLL, BUILD|sp,
-//                             OMEM|button-text
-//   TOUCH|link|key|<pos>      raw touch (pos text: commas, no pipes)
+//   EV|sem|key|arg            interpreted press: START, LEAVE, ROLL,
+//                             STATUS, BUY, PASS, JAILPAY, JAILROLL,
+//                             BUILD|sp, OMEM|button-text, CARD|effect
+//   TOUCH|link|key            raw touch
 //   SYNCQ                     engine answers with SYNC
 //
 // BOOT: the engine boots as soon as the linkset data key deed39 exists, so
@@ -420,13 +425,6 @@ string txt(string code, string args) {
 handleCmd(string cmd) {
     list f = llParseString2List(cmd, ["|"], []);
     string verb = llList2String(f, 0);
-    if (verb == "SAY") { llWhisper(0, tail(f, 1)); return; }
-    if (verb == "TELL") {
-        key av = (key)llList2String(f, 1);
-        if (av != NULL_KEY) llInstantMessage(av, tail(f, 2));
-        return;
-    }
-    if (verb == "OWNSAY") { llOwnerSay(tail(f, 1)); return; }
     if (verb == "SAYC") {
         llWhisper(0, txt(llList2String(f, 1), tail(f, 2)));
         return;
@@ -504,16 +502,11 @@ handleCmd(string cmd) {
         return;
     }
     if (verb == "SYNC") {
-        gPlCsv = llList2String(f, 1);
-        gCur = (integer)llList2String(f, 2);
-        gInGame = (integer)llList2String(f, 3);
+        gPlCsv = llLinksetDataRead("players");
+        gCur = (integer)llLinksetDataRead("cur");
+        gInGame = (integer)llLinksetDataRead("ingame");
         return;
     }
-    if (verb == "CALSTART") { calStart(); return; }
-    if (verb == "DUMP")
-        dumpPrint(llList2String(f, 1), llList2String(f, 2),
-                  llList2String(f, 3), llList2String(f, 4),
-                  llList2String(f, 5), llList2String(f, 6));
 }
 // interpret the open window's press into a semantic event
 press(key id, string msg) {
@@ -722,8 +715,7 @@ default {
                     calPoint(llDetectedTouchPos(i));
             } else {
                 sendE("TOUCH|" + (string)llDetectedLinkNumber(i) + "|" +
-                      (string)id + "|" +
-                      (string)llDetectedTouchPos(i));
+                      (string)id);
             }
         }
     }

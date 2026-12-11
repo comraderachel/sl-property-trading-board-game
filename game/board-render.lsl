@@ -1,5 +1,11 @@
 // ============================================================================
-// LUSKWOOD BOARD - RENDERER SCRIPT  v0.2.0
+// LUSKWOOD BOARD - RENDERER SCRIPT  v0.2.1
+// v0.2.1: audit pass. Co-located pebbles get DISTINCT occupancy
+// offsets (the old nudge count gave every shared-space pebble the
+// same offset, so they stacked), a dead player's pebble is poofed
+// and purged from the refresh cache at the next SYNCR (it used to
+// linger and re-rez forever), and loadCoords stops at an empty row
+// instead of shifting every following space by one.
 // Goes in the ROOT prim as a THIRD script next to "Board Code" (engine)
 // and "Board Data" (tables). Suggested script name: "Board Renderer".
 //
@@ -22,7 +28,8 @@
 //   DICEROLL|d1|d2   tumble the bound dice to new values (animation)
 //   RSTART       game on: arm the refresh cycle
 //   POOFALL      game over: remove everything, stop the cycle
-//   RELOAD       re-read the coords linkset data (recalibrated)
+//   RELOAD       re-read the coords linkset data (sent by the Board
+//                Data script when its calibration capture completes)
 //
 // On its own boot the renderer asks the engine for a re-render (num 7402)
 // so a resumed game rebuilds its display no matter which script reset
@@ -74,7 +81,8 @@ loadCoords() {
     integer i;
     for (i = 0; i < 40; i++) {
         string r = llList2String(rows, i);
-        if (r != "") gCoord += (vector)r;
+        if (r == "") { gCoord = []; return; }   // partial: none
+        gCoord += (vector)r;
     }
 }
 // per-slot nudge so up to 4 tokens on one space do not overlap; this
@@ -184,8 +192,8 @@ clearAll() {
 
 // the full state-driven render: markers from the "houses" pairs, dice
 // faces from the "dice" pair, one pebble per ALIVE player from the
-// "players" rows (seat = row index; dead players keep their pebble
-// until the temp sweep, matching the pre-v0.2 behavior)
+// "players" rows (seat = row index; a dead player's pebble is poofed
+// and dropped from the refresh cache here)
 renderAll() {
     // markers only re-render when the houses key actually changed
     // (renderMarkersFrom caches the last csv in gMarkerCsv). The key
@@ -214,13 +222,28 @@ renderAll() {
         }
     }
     n = llGetListLength(sp);
+    // dead seats: poof the pebble and drop the refresh-cache row
+    for (i = 0; i < n; i++) {
+        if (llList2Integer(alive, i) == 0) {
+            key dtok = llList2Key(gTokens, i);
+            if (dtok != NULL_KEY) {
+                sendO(dtok, "POOF");
+                gTokens = llListReplaceList(gTokens, [NULL_KEY], i, i);
+            }
+            integer c = llListFindList(gPbSeat, [i]);
+            if (c >= 0) {
+                gPbSeat = llDeleteSubList(gPbSeat, c, c);
+                gPbSpace = llDeleteSubList(gPbSpace, c, c);
+                gPbNudge = llDeleteSubList(gPbNudge, c, c);
+            }
+        }
+    }
     for (i = 0; i < n; i++) {
         if (llList2Integer(alive, i) == 1) {
             integer space = llList2Integer(sp, i);
             integer nudge = 0; integer j;
-            for (j = 0; j < n; j++)
-                if (j != i && llList2Integer(sp, j) == space) nudge++;
-            nudge = nudge % 4;
+            for (j = 0; j < i; j++)
+                if (llList2Integer(sp, j) == space) nudge++;
             cacheSeat(i, space, nudge);
             while (llGetListLength(gTokens) <= i) gTokens += [NULL_KEY];
             key tok = llList2Key(gTokens, i);

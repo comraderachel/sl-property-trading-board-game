@@ -1,5 +1,9 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.3
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.4
+// v0.9.4: audit pass. SYNC is now a bare verb (the UI re-reads the
+// players/cur/ingame linkset keys itself), the TOUCH relay dropped
+// the unused position field, seated players persist at join time and
+// the contract comments match the v0.9.3 dialog change.
 // v0.9.3: dialog BUTTONS no longer travel over the link message. The
 // engine sends only DLG|ctx|id|text and the UI script owns the button
 // sets (it already owned the window titles). This removes the button
@@ -51,18 +55,18 @@
 //                           for a house or dark red for a hotel on bind, so
 //                           the object itself can stay neutral
 //
-// ALSO REQUIRED in this same root prim: the scripts "Board Data",
-// "Board Renderer" and "Board UI". Each script gets its own 64 KB Mono
-// budget; this engine held all four jobs before and collided at boot.
+// ALSO REQUIRED in this same root prim: the scripts "Board Data" and
+// "Board Renderer". Each script gets its own 64 KB Mono budget; this
+// engine held all four jobs before and collided at boot.
 //   Board Data     seeds the game tables into LINKSET DATA (region-side
-//                  storage that does not count against script memory).
-//                  Keys: deed0..deed39, chance, chest, coords.
+//                  storage that does not count against script memory;
+//                  keys deed0..deed39, chance, chest, coords, title,
+//                  jail) AND owns every listen, dialog window and piece
+//                  of chat text, builds the player menus from linkset
+//                  data, interprets its own windows into semantic
+//                  events, relays touches and runs the calibration.
 //   Board Renderer owns all rezzed objects: dice, pebbles, markers,
 //                  the 45 s refresh cycle and object binding.
-//   Board UI       owns every listen, dialog window and piece of chat
-//                  text, builds the player menus from linkset data,
-//                  interprets its own windows into semantic events,
-//                  relays touches and runs the calibration capture.
 // Message numbers (llMessageLinked in the root prim):
 //   num 7401  engine -> renderer  SYNCR (re-read players/houses/dice
 //                             keys and re-render), DICEROLL, RSTART,
@@ -71,18 +75,18 @@
 //   num 7403  engine -> UI  SAYC|code|args, TELLC|key|code|args,
 //                             OWNC|code|args (narration by code; the UI
 //                             script owns every sentence template),
-//                             DLG|ctx|key|data|btn;btn (engine window;
-//                             the UI renders the title from ctx),
-//                             MMAIN|key|money|jail (open player menu),
-//                             SYNC|players|cur|ingame (state mirror),
+//                             DLG|ctx|key|data (engine window: join,
+//                             buy, seat; the UI owns the title AND the
+//                             buttons), MMAIN|key|money|jail (open
+//                             player menu), SYNC (UI re-reads the
+//                             players/cur/ingame keys for its mirror),
 //                             STATUS (UI prints players from its mirror),
 //                             DRAW|deck|key (UI draws that deck and
-//                             returns the effect as EV|CARD),
-//                             CALSTART (run calibration)
+//                             returns the effect as EV|CARD)
 //   num 7404  UI -> engine  EV|sem|key|arg
 //                             (interpreted dialog press; sem CARD applies
-//                             a drawn card's effect), TOUCH|link|
-//                             key|<pos>, SYNCQ (re-send the mirror)
+//                             a drawn card's effect), TOUCH|link|key,
+//                             SYNCQ (re-send the mirror)
 // The engine reads table rows on demand with llLinksetDataRead and
 // waits at boot until the data is present. With the UI script absent
 // the engine still runs, prints MEM eng boot/MEM eng ready and plays silently
@@ -92,7 +96,8 @@
 // resident-facing sentence, menu title and dialog text lives in the
 // Board UI script, which renders it from the message codes below; no
 // narration string is compiled into this script.
-// Messaging (per design; all of it flows through the Board UI script):
+// Messaging (per design; all of it flows through the Board Data
+// script, which owns the UI):
 //   llWhisper   public table narration
 //   llInstantMessage  private messages to one agent
 //   llDialog    player actions/decisions
@@ -309,15 +314,15 @@ memSay(string tag) {
 }
 // show a dialog: the UI arms its dialog listen, shows the buttons and
 // interprets the press itself (engine-initiated windows: join, buy,
-// owner menu); ctx tells the UI which window it is
+// seat); ctx tells the UI which window it is
 uDialog(string ctx, key id, string text) {
     sendU("DLG|" + ctx + "|" + (string)id + "|" + text);
 }
-// push a light state mirror to the UI (players, current row, in-game
-// flag): the UI needs it for its build menu and status windows
+// tell the UI to re-read the state mirror (players, current row,
+// in-game flag) from the linkset keys; callers save state first, so
+// the keys are current
 sendSync() {
-    sendU("SYNC|" + playersCsv() + "|" + (string)gCur + "|" +
-          (string)gInGame);
+    sendU("SYNC");
 }
 // open a player's main (or jail) window with the live money and jail
 // count, so the window is never stale
@@ -611,7 +616,6 @@ doRoll(integer pRow) {
     gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
     syncR();
     landOn(pRow, sp, d1 + d2);
-    saveState();
 }
 
 // the UI's build window already lists only eligible spaces (full
@@ -736,9 +740,9 @@ uEvent(key id, string sem, string arg) {
     }
     else if (sem == "BUILD") buildHouse(pRow, (integer)arg);
 }
-// touch relay: ln = link number, pos = the touch position as text
-// (the UI runs calibration itself, so this is purely game routing)
-uTouch(integer ln, key id, string pos) {
+// touch relay: ln = link number (the UI runs calibration itself and
+// sends no position, so this is purely game routing)
+uTouch(integer ln, key id) {
     if (gInGame) {
         integer pRow = findPlayer(id);
         // the two standing deck prims are the card-draw buttons
@@ -784,6 +788,7 @@ uTouch(integer ln, key id, string pos) {
         }
         gPlayers += [id, llKey2Name(id), START_MONEY, 0, 0, 1];
         sayC("joins", llKey2Name(id) + "|" + (string)playerCount());
+        saveState();   // persist seated players (the UI reads the keys)
         sendSync();
         if (playerCount() >= MIN_PLAYERS)
             uDialog("join", id, "");
@@ -852,7 +857,7 @@ default {
                        llList2String(f, 3));
             else if (verb == "TOUCH")
                 uTouch((integer)llList2String(f, 1),
-                       (key)llList2String(f, 2), llList2String(f, 3));
+                       (key)llList2String(f, 2));
             else if (verb == "SYNCQ") sendSync();
         }
     }
