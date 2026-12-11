@@ -1,5 +1,11 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.4
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.5
+// v0.9.5: End Game fully clears the game-state linkset keys
+// (players, own, houses, cur, dice, ingame) and the in-memory
+// player lists, then sends SYNC so the UI mirror empties; it
+// used to leave the seated players in the keys and in RAM, so
+// a reset board still acted like the old players were joined.
+// End Game and owner Reset share one clearKeys() helper.
 // v0.9.4: audit pass. SYNC is now a bare verb (the UI re-reads the
 // players/cur/ingame linkset keys itself), the TOUCH relay dropped
 // the unused position field, seated players persist at join time and
@@ -450,14 +456,29 @@ endTurn() {
     beginTurn();
 }
 
+// wipe the six game-state linkset keys; the deed/deck/coords table keys
+// are not game state and stay. Shared by End Game and owner Reset.
+clearKeys() {
+    llLinksetDataDelete("players"); llLinksetDataDelete("own");
+    llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
+    llLinksetDataDelete("cur"); llLinksetDataDelete("dice");
+}
+
 endGame() {
     integer i; integer winner = -1;
     for (i = 0; i < llGetListLength(gPlayers); i += 6)
         if (llList2Integer(gPlayers, i+5) != 0) winner = i;
     if (winner >= 0)
         sayC("gameover", llList2String(gPlayers, winner+1));
+    // v0.9.5: a finished game leaves NOTHING behind. The player lists
+    // are wiped in RAM and every game-state key is deleted, so a fresh
+    // board starts empty (v0.9.4 left the seated players in the keys,
+    // so a reset board still acted like they were joined).
+    gPlayers = []; gOwnership = []; gHouses = [];
+    gCur = 0;
     gInGame = FALSE;
-    llLinksetDataWrite("ingame", "0");
+    clearKeys();
+    sendSync();                 // UI mirror re-reads the now-empty keys
     sendR("POOFALL");           // renderer sweeps dice, pebbles and markers
     llSetTimerEvent(0.0);
     sayC("newgame", "");
@@ -652,9 +673,7 @@ startGame() {
 
 // owner "Reset": wipes the game-state keys only; the table keys stay
 doReset() {
-    llLinksetDataDelete("players"); llLinksetDataDelete("own");
-    llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
-    llLinksetDataDelete("cur"); llLinksetDataDelete("dice");
+    clearKeys();
     ownC("cleared", "");
     memSay("reset");
     llResetScript();
