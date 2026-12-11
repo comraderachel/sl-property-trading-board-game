@@ -1,5 +1,7 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.4
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.5
+// v0.8.5: the DBG DLG owner-chat line is removed (all dialogs were
+// confirmed working in world 2026-12-11: seat, join, buy).
 // v0.8.4: audit pass. SYNC re-reads the players/cur/ingame linkset
 // keys (the engine sends the bare verb), the TOUCH relay dropped the
 // unused position field, and the dead SAY/TELL/OWNSAY/DUMP/CALSTART
@@ -469,12 +471,8 @@ handleCmd(string cmd) {
         return;
     }
     if (verb == "DLG") {
-        // v0.8.3: this script owns the button sets (the engine sends
-        // only DLG|ctx|id|text). DBG prints the raw command so any
-        // dialog problem is visible in owner chat; remove when the
-        // dialogs are confirmed solid.
-        llOwnerSay("DBG DLG " + cmd + " | mem " +
-                   (string)llGetFreeMemory());
+        // v0.8.3: this script owns the button sets (the engine
+        // sends only DLG|ctx|id|text).
         gCtx = llList2String(f, 1);
         string dt = llList2String(f, 3);
         list b = [];
