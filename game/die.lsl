@@ -1,5 +1,8 @@
 // ============================================================================
-// LUSKWOOD BOARD - DIE  v0.1.2
+// LUSKWOOD BOARD - DIE  v0.2.0
+// v0.2.0: clickable. Touching the die sends a roll request
+// for the toucher to the board (the engine only rolls if the
+// toucher's turn is active).
 // Goes inside the "Die" object in the board root inventory. The board
 // temp-rezzes two of them (same object, rezzed twice) when the game
 // starts, with its dialog channel as the rez param.
@@ -20,6 +23,10 @@
 //   FACE|<value>: settle instantly (board refresh after the ~60s temp
 //                 sweep; a tumble every cycle would look wrong).
 //   POOF: llDie (board removes the old set before re-rezzing).
+//   Touch: ROLLME|<toucher key> goes to the board on the rez-param
+//     channel MINUS ONE (a separate relay channel; the board's data
+//     script listens there and forwards it as EV|ROLL). The die only
+//     sends it; the engine decides whether that player may roll.
 //
 // The die flags itself temp on rez (PRIM_TEMP_ON_REZ).
 // No `continue`, no forward references.
@@ -71,5 +78,12 @@ default {
         } else if (llSubStringIndex(msg, "FACE|") == 0) {
             showFace((integer)llDeleteSubString(msg, 0, 4));
         } else if (msg == "POOF") llDie();
+    }
+    // click to roll: the request names the toucher, and only the
+    // board's own rezzed dice know the relay channel
+    touch_start(integer n) {
+        if (gBoard == NULL_KEY) return;   // hand-rezzed copy stays inert
+        llRegionSayTo(gBoard, gCh - 1,
+                     "ROLLME|" + (string)llDetectedKey(0));
     }
 }

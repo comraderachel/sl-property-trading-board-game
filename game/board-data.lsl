@@ -1,5 +1,12 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.5
+// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.6
+// v0.8.6: turn windows pop automatically (the engine sends
+// MMAIN at turn start), an out-of-turn touch opens a wait
+// window with Leave, the main and jail windows gain a Leave
+// button (mid-game Leave forfeits to the bank), joiners hear
+// their pebble color, and an always-on dice-relay listen
+// forwards ROLLME touches from the board-owned dice as
+// EV|ROLL so clicking a die rolls for the active player.
 // v0.8.5: the DBG DLG owner-chat line is removed (all dialogs were
 // confirmed working in world 2026-12-11: seat, join, buy).
 // v0.8.4: audit pass. SYNC re-reads the players/cur/ingame linkset
@@ -82,6 +89,7 @@ integer gAdminCh = 1;   // owner-only admin channel; say "menu"
 // ---------- UI runtime state ------------------------------------------------
 integer gDialogCh;        // dialog channel from the object key
 integer gDlgLsn = -1;      // dialog listen: armed per window, one press
+integer gObjCh;           // dice relay channel: dialog channel - 1
 integer gAdmLsn = -1;      // admin listen: always on, owner only
 string  gCtx = "";         // which window is open (UI-side context)
 string  gPlCsv = "";       // players mirror from SYNC
@@ -187,11 +195,11 @@ mainWin(key id, integer cash, integer jail) {
         gCtx = "jail";
         showWin(id, "In " + jailName() + " (" + (string)jail +
                     " turns left).",
-                ["Pay L$50", "Roll for doubles"]);
+                ["Pay L$50", "Roll for doubles", "Leave"]);
         return;
     }
     gCtx = "main";
-    list btns = ["Roll", "Build", "Status", "Deeds"];
+    list btns = ["Roll", "Build", "Status", "Deeds", "Leave"];
     if (id == llGetOwner()) btns += ["Owner"];
     showWin(id, titleName() + ". Money: L$" + (string)cash, btns);
 }
@@ -398,6 +406,16 @@ string txt(string code, string args) {
     if (code == "full") return "Table is full.";
     if (code == "joins") return a0 + " joins the game (" + a1 + " seated).";
     if (code == "leaves") return a0 + " leaves the game.";
+    if (code == "forfeits")
+        return a0 + " leaves the game; their properties return to " +
+               "the bank.";
+    if (code == "seatcolor") {
+        list cn = ["red", "blue", "green", "yellow"];
+        integer s = (integer)a0;
+        if (s < 0 || s >= llGetListLength(cn))
+            return "You have been assigned a pebble.";
+        return "You have the " + llList2String(cn, s) + " pebble.";
+    }
     if (code == "nodie")
         return "WARNING: inventory object \"Die\" (die script inside) " +
                "is missing; dice will not appear.";
@@ -489,6 +507,9 @@ handleCmd(string cmd) {
         } else if (gCtx == "seat") {
             dt = "Leave the table or start the game?";
             b = ["Leave", "Start"];
+        } else if (gCtx == "wait") {
+            dt = "It is " + dt + "'s turn.";
+            b = ["Leave", "Keep Playing"];
         }
         showWin((key)llList2String(f, 2), dt, b);
         return;
@@ -510,6 +531,7 @@ handleCmd(string cmd) {
 press(key id, string msg) {
     if (gCtx == "main") {
         if (msg == "Roll") sendE("EV|ROLL|" + (string)id + "|");
+        else if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
         else if (msg == "Build") openBuild(id);
         else if (msg == "Status") sendE("EV|STATUS|" + (string)id + "|");
         else if (msg == "Deeds") deedsSay(id);
@@ -518,6 +540,9 @@ press(key id, string msg) {
         if (msg == "Pay L$50") sendE("EV|JAILPAY|" + (string)id + "|");
         else if (msg == "Roll for doubles")
             sendE("EV|JAILROLL|" + (string)id + "|");
+        else if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
+    } else if (gCtx == "wait") {
+        if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
     } else if (gCtx == "build") {
         integer n = llListFindList(gBuildNames, [msg]);
         if (n >= 0)
@@ -666,6 +691,8 @@ default {
         gDialogCh = -(h % 1000000000) - 1;
         gDlgLsn = llListen(gDialogCh, "", NULL_KEY, "");
         llListenControl(gDlgLsn, FALSE);
+        gObjCh = gDialogCh - 1;
+        llListen(gObjCh, "", NULL_KEY, "");   // dice relay, always on
         gAdmLsn = llListen(gAdminCh, "", llGetOwner(), "");
         // 2. ask the engine for the state mirror
         sendE("SYNCQ");
@@ -688,6 +715,16 @@ default {
         if (num == 7403) handleCmd(str);
     }
     listen(integer ch, string name, key id, string msg) {
+        // dice touch relay: only objects owned by the board owner (the
+        // temp-rezzed dice) may speak here; the engine decides whether
+        // the toucher's turn is active
+        if (ch == gObjCh) {
+            if (llSubStringIndex(msg, "ROLLME|") == 0 &&
+                llGetAgentSize(id) == ZERO_VECTOR &&
+                llGetOwnerKey(id) == llGetOwner())
+                sendE("EV|ROLL|" + llDeleteSubString(msg, 0, 6) + "|");
+            return;
+        }
         // owner admin channel: forward every word to the engine
         if (ch == gAdminCh) {
             string m = llToLower(llStringTrim(msg, STRING_TRIM));

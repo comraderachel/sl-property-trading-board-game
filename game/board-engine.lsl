@@ -1,5 +1,11 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.5
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.6
+// v0.9.6: the current player's window pops automatically at
+// turn start, touching the board out of turn opens a wait
+// window with a Leave option, Leave during a game forfeits
+// (deeds and houses return to the bank), joiners are told
+// their pebble color, and the dice are clickable (the die
+// relays the touch through the data script as EV|ROLL).
 // v0.9.5: End Game fully clears the game-state linkset keys
 // (players, own, houses, cur, dice, ingame) and the in-memory
 // player lists, then sends SYNC so the UI mirror empties; it
@@ -439,6 +445,9 @@ beginTurn() {
     }
     saveState();
     sendSync();
+    // v0.9.6: the window pops on its own so the player notices their
+    // turn even without reading chat; touching the board re-opens it
+    sendMMain(pid, pRow);
     memSay("turn");
 }
 endTurn() {
@@ -500,6 +509,28 @@ bankrupt(integer pRow) {
     memSay("bankrupt");
     tellC(pid, "luck", "");
     syncR();   // persist and re-render the freed houses and pebbles
+    integer alive = 0;
+    for (i = 0; i < llGetListLength(gPlayers); i += 6)
+        if (llList2Integer(gPlayers, i+5) != 0) alive++;
+    if (alive <= 1) { endGame(); return; }
+    if (gCur == pRow) { endTurn(); return; }
+}
+
+// mid-game leave: like bankrupt but nobody collects; the money returns
+// to the bank, the deeds go unowned and their houses are cleared
+forfeit(integer pRow) {
+    key pid = llList2Key(gPlayers, pRow);
+    sayC("forfeits", llList2String(gPlayers, pRow+1));
+    integer i;
+    for (i = 0; i < llGetListLength(gOwnership); i += 2) {
+        if (llList2Integer(gOwnership, i+1) == pRow) {
+            setHouses(llList2Integer(gOwnership, i), 0);
+            gOwnership = llListReplaceList(gOwnership, [-1], i+1, i+1);
+        }
+    }
+    gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
+    tellC(pid, "luck", "");
+    syncR();
     integer alive = 0;
     for (i = 0; i < llGetListLength(gPlayers); i += 6)
         if (llList2Integer(gPlayers, i+5) != 0) alive++;
@@ -710,15 +741,19 @@ uEvent(key id, string sem, string arg) {
         if (r >= 0 && gInGame) applyCard(r, arg);
         return;
     }
-    // leaving the table: only before the game starts
+    // leaving the table: before the game it frees the seat; during a
+    // game it is a forfeit (deeds and houses return to the bank)
     if (sem == "LEAVE") {
         integer r = findPlayer(id);
-        if (r >= 0 && !gInGame) {
+        if (r < 0) return;
+        if (!gInGame) {
             sayC("leaves", llList2String(gPlayers, r+1));
             gPlayers = llDeleteSubList(gPlayers, r, r+5);
             saveState();
             sendSync();
+            return;
         }
+        if (llList2Integer(gPlayers, r+5) != 0) forfeit(r);
         return;
     }
     integer pRow = findPlayer(id);
@@ -726,7 +761,15 @@ uEvent(key id, string sem, string arg) {
         if (pRow >= 0) tellC(id, "notturn", "");
         return;
     }
-    if (sem == "ROLL") doRoll(pRow);
+    if (sem == "ROLL") {
+        // a pending card draw is the only way on: the deck prim touch
+        // (blocks board touches, dialog Roll and die clicks alike)
+        if (gCardWait != DECK_NONE) {
+            tellC(id, "touchdeck", deckKeyOf(gCardWait));
+            return;
+        }
+        doRoll(pRow);
+    }
     else if (sem == "STATUS") {
         sendU("STATUS");
         sendMMain(id, pRow);
@@ -787,7 +830,11 @@ uTouch(integer ln, key id) {
             tellC(id, "eliminated", "");
             return;
         }
-        if (pRow != gCur) { tellC(id, "notturn", ""); return; }
+        if (pRow != gCur) {
+            // v0.9.6: out of turn, but the Leave option stays reachable
+            uDialog("wait", id, llList2String(gPlayers, gCur+1));
+            return;
+        }
         // while a draw is pending, the deck prim is the only way on
         if (gCardWait != DECK_NONE) {
             tellC(id, "touchdeck", deckKeyOf(gCardWait));
@@ -807,6 +854,10 @@ uTouch(integer ln, key id) {
         }
         gPlayers += [id, llKey2Name(id), START_MONEY, 0, 0, 1];
         sayC("joins", llKey2Name(id) + "|" + (string)playerCount());
+        // seat index = row / 6, the same index the renderer tints the
+        // pebble with; the data script turns it into a color name
+        tellC(id, "seatcolor",
+              (string)(llGetListLength(gPlayers) / 6 - 1));
         saveState();   // persist seated players (the UI reads the keys)
         sendSync();
         if (playerCount() >= MIN_PLAYERS)
