@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.8.0
+// LUSKWOOD BOARD - GAME ENGINE  v0.9.0
 // FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
 // picks the card, whispers it and sends the effect back as EV|CARD),
 // and the pending-action pump is gone: the engine calls landOn
@@ -10,6 +10,12 @@
 // jobs), the CSV pair reader/writer, the full-group rent check, the
 // owned-type counts, move-and-land and the MMAIN line are each one
 // shared helper now, and startGame re-renders via resendRenders.
+// v0.8.0 still collided at boot, so v0.9.0 made the renderer fully
+// STATE-DRIVEN: the engine persists players/houses/dice to linkset
+// data and just says SYNCR; the renderer reads the keys itself,
+// computes the pebble occupancy nudges and builds every display
+// command. The engine no longer constructs PEBBLE, MOVE, MARKERS or
+// DICESHOW lines at all.
 // Goes in the ROOT prim of the board linkset.
 //
 // Linkset expected (3 prims):
@@ -53,8 +59,9 @@
 //                  interprets its own windows into semantic events,
 //                  relays touches and runs the calibration capture.
 // Message numbers (llMessageLinked in the root prim):
-//   num 7401  engine -> renderer  PEBBLE, MOVE, DICEROLL, DICESHOW,
-//                             MARKERS, RSTART, POOFALL, RELOAD
+//   num 7401  engine -> renderer  SYNCR (re-read players/houses/dice
+//                             keys and re-render), DICEROLL, RSTART,
+//                             POOFALL, RELOAD
 //   num 7402  renderer -> engine  re-render request after a reset
 //   num 7403  engine -> UI  SAYC|code|args, TELLC|key|code|args,
 //                             OWNC|code|args (narration by code; the UI
@@ -112,17 +119,6 @@ integer T_GO      = 6;
 integer T_JAIL    = 7;   // just visiting / jail
 integer T_GOTOJAIL= 8;
 integer T_PARK    = 9;   // free camping
-
-// color group codes (VERIFY against the texture)
-integer G_NONE = 0;
-integer G_GREEN = 1;     // dark green band
-integer G_LBLUE = 2;     // light blue band
-integer G_DBLUE = 3;     // dark blue band
-integer G_PINK  = 4;
-integer G_ORANGE= 5;
-integer G_YELLOW= 6;
-integer G_RED   = 7;
-integer G_BROWN = 8;    // brown band (Dance Drink or Die, Morris Sandbox)
 
 // ---------- runtime state ----------------------------------------------------
 list   gPlayers;       // strided x6: key, name, money, space, jailLeft, alive(1/0)
@@ -184,6 +180,7 @@ saveState() {
     llLinksetDataWrite("ingame", (string)gInGame);
     llLinksetDataWrite("own", csvPairs(gOwnership));
     llLinksetDataWrite("houses", csvPairs(gHouses));
+    llLinksetDataWrite("dice", (string)gDie1 + "," + (string)gDie2);
 }
 loadState() {
     gPlayers = []; gOwnership = []; gHouses = [];
@@ -205,6 +202,9 @@ loadState() {
     gInGame = (integer)llLinksetDataRead("ingame");
     gOwnership = parsePairs(llLinksetDataRead("own"));
     gHouses = parsePairs(llLinksetDataRead("houses"));
+    list dv = llParseString2List(llLinksetDataRead("dice"), [","], []);
+    gDie1 = llList2Integer(dv, 0);
+    gDie2 = llList2Integer(dv, 1);
 }
 
 // ---------- small helpers (defined before first use) ------------------------
@@ -216,17 +216,6 @@ integer findPlayer(key id) {
         if (llList2Key(gPlayers, i) == id) return i;
     return -1;
 }
-// occupancy nudge index so up to 4 tokens on one space do not overlap;
-// the RENDERER applies the offset, this computes the index from gPlayers
-integer slotOnSpace(integer space, key pid) {
-    integer slot = 0; integer i;
-    integer myRow = findPlayer(pid);
-    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
-        if (i != myRow && llList2Integer(gPlayers, i+3) == space) slot++;
-    }
-    return slot % 4;
-}
-
 integer ownerOf(integer space) {
     integer i;
     for (i = 0; i < llGetListLength(gOwnership); i += 2)
@@ -342,26 +331,16 @@ sendMMain(key id, integer pRow) {
 sendR(string cmd) {
     llMessageLinked(LINK_THIS, 7401, cmd, "");
 }
-// move a player's pebble; the engine computes the occupancy nudge index
-// from gPlayers, the renderer applies the offset and the position
-moveTokenCmd(integer pRow, integer space) {
-    key pid = llList2Key(gPlayers, pRow);
-    sendR("MOVE|" + (string)(pRow/6) + "|" + (string)space + "|" +
-          (string)slotOnSpace(space, pid));
+// persist state, then tell the renderer to re-read the linkset keys
+// and re-render (the display is fully state-driven since v0.9.0)
+syncR() {
+    saveState();
+    sendR("SYNCR");
 }
-// re-send every render command for a running game: used on resume and
-// when the renderer asks after its own reset
+// re-render a running game: used on resume, on game start and when the
+// renderer asks after its own reset
 resendRenders() {
-    sendR("MARKERS|" + llDumpList2String(gHouses, ","));
-    integer i;
-    for (i = 0; i < llGetListLength(gPlayers); i += 6) {
-        if (llList2Integer(gPlayers, i+5) != 0)
-            sendR("PEBBLE|" + (string)(i/6) + "|" +
-                  (string)llList2Integer(gPlayers, i+3) + "|" +
-                  (string)slotOnSpace(llList2Integer(gPlayers, i+3),
-                                      llList2Key(gPlayers, i)));
-    }
-    sendR("DICESHOW|" + (string)gDie1 + "|" + (string)gDie2);
+    sendR("SYNCR");
     sendR("RSTART");
 }
 rollDice() {
@@ -490,12 +469,12 @@ bankrupt(integer pRow) {
     gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
     memSay("bankrupt");
     tellC(pid, "luck", "");
+    syncR();   // persist and re-render the freed houses and pebbles
     integer alive = 0;
     for (i = 0; i < llGetListLength(gPlayers); i += 6)
         if (llList2Integer(gPlayers, i+5) != 0) alive++;
     if (alive <= 1) { endGame(); return; }
     if (gCur == pRow) { endTurn(); return; }
-    saveState();
 }
 
 landOn(integer pRow, integer space, integer roll) {
@@ -522,9 +501,9 @@ landOn(integer pRow, integer space, integer roll) {
     }
     if (type == T_GOTOJAIL) {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-        moveTokenCmd(pRow, 10);
+        syncR();
         sayC("gotojail", "");
-        saveState(); endTurn(); return;
+        endTurn(); return;
     }
     if (type == T_PARK || type == T_GO || type == T_JAIL) { saveState(); endTurn(); return; }
     integer owner = ownerOf(space);
@@ -554,8 +533,7 @@ landOn(integer pRow, integer space, integer roll) {
 // landing (shared by the goto / back-3 / nearest-railroad card effects)
 moveLand(integer pRow, integer space) {
     gPlayers = llListReplaceList(gPlayers, [space], pRow+3, pRow+3);
-    moveTokenCmd(pRow, space);
-    saveState();
+    syncR();
     landOn(pRow, space, 0);
 }
 
@@ -578,7 +556,7 @@ applyCard(integer pRow, string eff) {
         return;
     } else if (verb == "jai") {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-        moveTokenCmd(pRow, 10);
+        syncR();
         sayC("sentjail", "");
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
@@ -616,9 +594,8 @@ doRoll(integer pRow) {
         if (gDoublesCount >= 3) {
             sayC("doubles", "");
             gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-            moveTokenCmd(pRow, 10);
             gDoublesCount = 0;
-            saveState(); endTurn(); return;
+            syncR(); endTurn(); return;
         }
     } else gDoublesCount = 0;
     integer sp = llList2Integer(gPlayers, pRow+3) + d1 + d2;
@@ -629,7 +606,7 @@ doRoll(integer pRow) {
         sayC("go", llList2String(gPlayers, pRow+1) + "|" + (string)GO_SALARY);
     }
     gPlayers = llListReplaceList(gPlayers, [sp], pRow+3, pRow+3);
-    moveTokenCmd(pRow, sp);
+    syncR();
     landOn(pRow, sp, d1 + d2);
     saveState();
 }
@@ -646,8 +623,7 @@ buildHouse(integer pRow, integer space) {
     setHouses(space, h + 1);
     sayC("builds", llList2String(gPlayers, pRow+1) + "|" +
          deedName(space) + "|" + (string)cost);
-    sendR("MARKERS|" + llDumpList2String(gHouses, ","));
-    saveState();
+    syncR();
     memSay("build");
 }
 
@@ -662,7 +638,7 @@ startGame() {
     llLinksetDataWrite("ingame", "1");
     memSay("start");
     sayC("begins", (string)START_MONEY);
-    resendRenders();   // rezzes one pebble per alive player, arms cycle
+    resendRenders();   // renderer re-reads state and rezzes pebbles
     gCur = 0;
     beginTurn();
 }
@@ -671,7 +647,7 @@ startGame() {
 doReset() {
     llLinksetDataDelete("players"); llLinksetDataDelete("own");
     llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
-    llLinksetDataDelete("cur");
+    llLinksetDataDelete("cur"); llLinksetDataDelete("dice");
     ownC("cleared", "");
     memSay("reset");
     llResetScript();

@@ -1,5 +1,5 @@
 // ============================================================================
-// LUSKWOOD BOARD - RENDERER SCRIPT  v0.1.2
+// LUSKWOOD BOARD - RENDERER SCRIPT  v0.2.0
 // Goes in the ROOT prim as a THIRD script next to "Board Code" (engine)
 // and "Board Data" (tables). Suggested script name: "Board Renderer".
 //
@@ -8,17 +8,21 @@
 // This script owns everything visual: the temp-rezzed dice, player
 // pebbles and house/hotel markers, the coordinate math, the 45 s
 // refresh cycle and the object bindings. The engine keeps every game
-// decision and sends one-line commands over llMessageLinked.
+// decision.
+//
+// STATE-DRIVEN since v0.2.0: the engine persists its whole state to
+// LINKSET DATA (keys "players", "houses", "dice") and the renderer
+// reads those keys itself, so the engine no longer builds display
+// commands at all (that code was pushing it past its 64 KB budget).
 //
 // COMMANDS from the engine (num 7401, pipe-separated):
-//   PEBBLE|seat|space|nudge   rez that player's pebble at the space
-//   MOVE|seat|space|nudge     move a bound pebble (ignored if unbound)
-//   DICEROLL|d1|d2            tumble the bound dice to new values
-//   DICESHOW|d1|d2            ensure dice exist; show faces instantly
-//   MARKERS|space,count,...   full marker render (replaces all markers)
-//   RSTART                    game on: arm the refresh cycle
-//   POOFALL                   game over: remove everything, stop the cycle
-//   RELOAD                    re-read the coords linkset data (recalibrated)
+//   SYNCR        re-read the players/houses/dice keys and re-render
+//                everything: markers, pebble positions (with the
+//                occupancy nudges computed here), dice faces
+//   DICEROLL|d1|d2   tumble the bound dice to new values (animation)
+//   RSTART       game on: arm the refresh cycle
+//   POOFALL      game over: remove everything, stop the cycle
+//   RELOAD       re-read the coords linkset data (recalibrated)
 //
 // On its own boot the renderer asks the engine for a re-render (num 7402)
 // so a resumed game rebuilds its display no matter which script reset
@@ -73,8 +77,8 @@ loadCoords() {
         if (r != "") gCoord += (vector)r;
     }
 }
-// per-slot nudge so up to 4 tokens on one space do not overlap; the
-// ENGINE computed the occupancy index and sent it in the command
+// per-slot nudge so up to 4 tokens on one space do not overlap; this
+// script computes the occupancy index from the players key itself
 vector seatOffset(integer slot) {
     if (slot == 1) return <-0.06, 0.06, 0>;
     if (slot == 2) return <0.06, -0.06, 0>;
@@ -178,24 +182,65 @@ clearAll() {
     llSetTimerEvent(0.0);
 }
 
+// the full state-driven render: markers from the "houses" pairs, dice
+// faces from the "dice" pair, one pebble per ALIVE player from the
+// "players" rows (seat = row index; dead players keep their pebble
+// until the temp sweep, matching the pre-v0.2 behavior)
+renderAll() {
+    // markers only re-render when the houses key actually changed
+    // (renderMarkersFrom caches the last csv in gMarkerCsv). The key
+    // is pair format "space,count;..." so it is flattened to the
+    // comma form the marker renderer takes
+    string hcsv = llDumpList2String(
+        llParseString2List(llLinksetDataRead("houses"), [";", ","], []),
+        ",");
+    if (hcsv != gMarkerCsv) renderMarkersFrom(hcsv);
+    list dv = llParseString2List(llLinksetDataRead("dice"), [","], []);
+    gDie1 = llList2Integer(dv, 0);
+    gDie2 = llList2Integer(dv, 1);
+    diceEnsure();   // no dice yet? rez them; FACE| shows on bind
+    if (gDie1 >= 1) sendO(gDieK1, "FACE|" + (string)gDie1);
+    if (gDie2 >= 1) sendO(gDieK2, "FACE|" + (string)gDie2);
+    list rows = llParseString2List(llLinksetDataRead("players"), [";"], []);
+    integer n = llGetListLength(rows);
+    list sp = []; list alive = [];
+    integer i;
+    for (i = 0; i < n; i++) {
+        string row = llList2String(rows, i);
+        if (row != "") {   // the trailing row separator arrives empty
+            list r = llParseString2List(row, [","], []);
+            sp += [llList2Integer(r, 3)];
+            alive += [llList2Integer(r, 5)];
+        }
+    }
+    n = llGetListLength(sp);
+    for (i = 0; i < n; i++) {
+        if (llList2Integer(alive, i) == 1) {
+            integer space = llList2Integer(sp, i);
+            integer nudge = 0; integer j;
+            for (j = 0; j < n; j++)
+                if (j != i && llList2Integer(sp, j) == space) nudge++;
+            nudge = nudge % 4;
+            cacheSeat(i, space, nudge);
+            while (llGetListLength(gTokens) <= i) gTokens += [NULL_KEY];
+            key tok = llList2Key(gTokens, i);
+            if (tok == NULL_KEY) rezPebbleAt(i, space, nudge);
+            else {
+                vector pos = spacePos(space, nudge);
+                pos.z += PEBBLE_DZ;
+                sendO(tok, "MOVE|" + (string)pos);
+            }
+        }
+    }
+}
+
 // ---------- command parser ---------------------------------------------------
 handleCmd(string cmd) {
     list f = llParseString2List(cmd, ["|"], []);
     string verb = llList2String(f, 0);
-    if (verb == "PEBBLE" || verb == "MOVE") {
-        integer seat = llList2Integer(f, 1);
-        integer space = llList2Integer(f, 2);
-        integer nudge = llList2Integer(f, 3);
-        cacheSeat(seat, space, nudge);
-        if (verb == "PEBBLE") rezPebbleAt(seat, space, nudge);
-        else {
-            while (llGetListLength(gTokens) <= seat) gTokens += [NULL_KEY];
-            key tok = llList2Key(gTokens, seat);
-            if (tok == NULL_KEY) return;   // not bound yet: nothing to move
-            vector pos = spacePos(space, nudge);
-            pos.z += PEBBLE_DZ;
-            llRegionSayTo(tok, gDialogCh, "MOVE|" + (string)pos);
-        }
+    if (verb == "SYNCR") {
+        renderAll();
+        memSay("sync");
         return;
     }
     if (verb == "DICEROLL") {
@@ -205,16 +250,6 @@ handleCmd(string cmd) {
         sendO(gDieK1, "DIE|" + (string)gDie1);
         sendO(gDieK2, "DIE|" + (string)gDie2);
         memSay("roll");
-        return;
-    }
-    if (verb == "DICESHOW") {
-        gDie1 = llList2Integer(f, 1);
-        gDie2 = llList2Integer(f, 2);
-        diceEnsure();
-        return;
-    }
-    if (verb == "MARKERS") {
-        renderMarkersFrom(llList2String(f, 1));
         return;
     }
     if (verb == "RSTART") {
