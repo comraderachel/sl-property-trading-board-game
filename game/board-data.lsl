@@ -170,7 +170,7 @@ showWin(key id, string text, list btns) {
     llDialog(id, text, btns, gDialogCh);
 }
 // the player's main window; jailed players get the jail window instead
-mainWin(key id, integer money, integer jail) {
+mainWin(key id, integer cash, integer jail) {
     if (jail > 0) {
         gCtx = "jail";
         showWin(id, "In " + jailName() + " (" + (string)jail +
@@ -179,7 +179,7 @@ mainWin(key id, integer money, integer jail) {
         return;
     }
     gCtx = "main";
-    showWin(id, titleName() + ". Money: L$" + (string)money,
+    showWin(id, titleName() + ". Money: L$" + (string)cash,
             ["Roll", "Build", "Status"]);
 }
 // the build window: eligible spaces are full color groups owned by the
