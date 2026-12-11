@@ -422,7 +422,7 @@ findDecks() {
         ownC("nodecks", "");
 }
 string deckNameOf(integer d) {
-    if (d == PEND_CHANCE) return "Fate";
+    if (d == DECK_FATE) return "Fate";
     return "Community Fund";
 }
 string deckKeyOf(integer d) {
@@ -807,7 +807,7 @@ uTouch(integer ln, key id, string pos) {
         }
         if (pRow != gCur) { tellC(id, "notturn", ""); return; }
         // while a draw is pending, the deck prim is the only way on
-        if (gCardWait != PEND_NONE) {
+        if (gCardWait != DECK_NONE) {
             tellC(id, "touchdeck", deckNameOf(gCardWait));
             return;
         }
