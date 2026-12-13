@@ -1,10 +1,19 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.8
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.9
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.9.9: boot-fit slimming pass. The v0.9.7 auction mediation
+// pushed the compiled script past the 64 KB budget: it saved clean
+// but died with Stack-Heap Collision at load, before the first MEM
+// line. No feature or protocol changed: bankrupt and forfeit merge
+// into one dropPlayer (same narration codes), saveState/sendSync
+// calls before endTurn are dropped (beginTurn always does both), the
+// railroad rent ladder folds into one llPow line, the boot inventory
+// warnings run in a loop, the AUCW settlement leans on spend()'s own
+// validation, and MEM checkpoints trim to boot/ready/turn/end.
 // v0.9.8: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
@@ -410,12 +419,8 @@ integer rentFor(integer space, integer roll) {
     integer type = deedInt(space, 1);
     integer price = deedInt(space, 2);
     integer group = deedInt(space, 3);
-    if (type == T_RAIL) {
-        integer n = countType(pRow, T_RAIL);
-        integer r = 25;
-        if (n == 2) r = 50; else if (n == 3) r = 100; else if (n >= 4) r = 200;
-        return r;
-    }
+    if (type == T_RAIL)
+        return 25 * (integer)llPow(2.0, countType(pRow, T_RAIL) - 1);
     if (type == T_UTIL) {
         if (countType(pRow, T_UTIL) >= 2) return roll * 10;
         return roll * 4;
@@ -525,50 +530,6 @@ endGame() {
     memSay("end");
 }
 
-bankrupt(integer pRow) {
-    key pid = llList2Key(gPlayers, pRow);
-    string nm = llList2String(gPlayers, pRow+1);
-    sayC("bankrupt", nm);
-    integer i;
-    for (i = 0; i < llGetListLength(gOwnership); i += 2) {
-        if (llList2Integer(gOwnership, i+1) == pRow) {
-            setHouses(llList2Integer(gOwnership, i), 0);
-            gOwnership = llListReplaceList(gOwnership, [-1], i+1, i+1);
-        }
-    }
-    gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
-    memSay("bankrupt");
-    tellC(pid, "luck", "");
-    syncR();   // persist and re-render the freed houses and pebbles
-    integer alive = 0;
-    for (i = 0; i < llGetListLength(gPlayers); i += 6)
-        if (llList2Integer(gPlayers, i+5) != 0) alive++;
-    if (alive <= 1) { endGame(); return; }
-    if (gCur == pRow) { endTurn(); return; }
-}
-
-// mid-game leave: like bankrupt but nobody collects; the money returns
-// to the bank, the deeds go unowned and their houses are cleared
-forfeit(integer pRow) {
-    key pid = llList2Key(gPlayers, pRow);
-    sayC("forfeits", llList2String(gPlayers, pRow+1));
-    integer i;
-    for (i = 0; i < llGetListLength(gOwnership); i += 2) {
-        if (llList2Integer(gOwnership, i+1) == pRow) {
-            setHouses(llList2Integer(gOwnership, i), 0);
-            gOwnership = llListReplaceList(gOwnership, [-1], i+1, i+1);
-        }
-    }
-    gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
-    tellC(pid, "luck", "");
-    syncR();
-    integer alive = 0;
-    for (i = 0; i < llGetListLength(gPlayers); i += 6)
-        if (llList2Integer(gPlayers, i+5) != 0) alive++;
-    if (alive <= 1) { endGame(); return; }
-    if (gCur == pRow) { endTurn(); return; }
-}
-
 // is the Board Banker script present? Cards and auctions need it.
 integer hasBanker() {
     return llGetInventoryType("Board Banker") == INVENTORY_SCRIPT;
@@ -581,6 +542,26 @@ integer aliveCount() {
         if (llList2Integer(gPlayers, i+5) != 0) n++;
     return n;
 }
+// shared by bankruptcy (a debt could not be paid) and mid-game leave
+// (forfeit): the player dies, the deeds go unowned, their houses
+// return to the bank, and the game ends or the turn passes
+dropPlayer(integer pRow, string code) {
+    key pid = llList2Key(gPlayers, pRow);
+    sayC(code, llList2String(gPlayers, pRow+1));
+    integer i;
+    for (i = 0; i < llGetListLength(gOwnership); i += 2) {
+        if (llList2Integer(gOwnership, i+1) == pRow) {
+            setHouses(llList2Integer(gOwnership, i), 0);
+            gOwnership = llListReplaceList(gOwnership, [-1], i+1, i+1);
+        }
+    }
+    gPlayers = llListReplaceList(gPlayers, [0], pRow+5, pRow+5);
+    tellC(pid, "luck", "");
+    syncR();   // persist and re-render the freed houses and pebbles
+    if (aliveCount() <= 1) { endGame(); return; }
+    if (gCur == pRow) endTurn();
+}
+
 // hand an unowned space to the banker's auction machine. The banker
 // returns EV|AUCW (sold) or EV|AUCN (no sale) and the turn ends there;
 // gAuctWait holds the space and pauses the turn timeout meanwhile.
@@ -611,9 +592,9 @@ landOn(integer pRow, integer space, integer roll) {
         return;
     }
     if (type == T_TAX) {
-        if (!spend(pRow, price)) { bankrupt(pRow); return; }
+        if (!spend(pRow, price)) { dropPlayer(pRow, "bankrupt"); return; }
         sayC("tax", nm + "|" + (string)price);
-        saveState(); endTurn(); return;
+        endTurn(); return;
     }
     if (type == T_GOTOJAIL) {
         gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
@@ -621,7 +602,7 @@ landOn(integer pRow, integer space, integer roll) {
         sayC("gotojail", "");
         endTurn(); return;
     }
-    if (type == T_PARK || type == T_GO || type == T_JAIL) { saveState(); endTurn(); return; }
+    if (type == T_PARK || type == T_GO || type == T_JAIL) { endTurn(); return; }
     integer owner = ownerOf(space);
     if (owner < 0) {
         if (llList2Integer(gPlayers, pRow+2) >= price) {
@@ -634,14 +615,13 @@ landOn(integer pRow, integer space, integer roll) {
         }
         return;
     }
-    if (owner == pRow) { saveState(); endTurn(); return; }
+    if (owner == pRow) { endTurn(); return; }
     integer rent = rentFor(space, roll);
-    if (rent <= 0) { saveState(); endTurn(); return; }
-    if (!spend(pRow, rent)) { bankrupt(pRow); return; }
+    if (rent <= 0) { endTurn(); return; }
+    if (!spend(pRow, rent)) { dropPlayer(pRow, "bankrupt"); return; }
     earn(owner, rent);
     sayC("rent", nm + "|" + (string)rent + "|" +
          llList2String(gPlayers, owner+1));
-    saveState();
     endTurn();
 }
 
@@ -660,9 +640,8 @@ applyCard(integer pRow, string eff) {
     if (llStringLength(eff) < 3) { endTurn(); return; }
     string verb = llGetSubString(eff, 0, 2);
     integer arg = (integer)llDeleteSubString(eff, 0, 2);
-    memSay("card");
     if (verb == "pay") {
-        if (!spend(pRow, arg)) { bankrupt(pRow); return; }
+        if (!spend(pRow, arg)) { dropPlayer(pRow, "bankrupt"); return; }
         sayC("pays", llList2String(gPlayers,pRow+1) + "|" + (string)arg);
     } else if (verb == "get") {
         earn(pRow, arg);
@@ -739,7 +718,6 @@ buildHouse(integer pRow, integer space) {
     sayC("builds", llList2String(gPlayers, pRow+1) + "|" +
          deedName(space) + "|" + (string)cost);
     syncR();
-    memSay("build");
 }
 
 // start the game: rez one token per seated player, first player's turn
@@ -751,7 +729,6 @@ startGame() {
     }
     gInGame = TRUE;
     llLinksetDataWrite("ingame", "1");
-    memSay("start");
     sayC("begins", (string)START_MONEY);
     resendRenders();   // renderer re-reads state and rezzes pebbles
     gCur = 0;
@@ -763,7 +740,6 @@ doReset() {
     sendB("AUCTSTOP");              // kill a running auction
     clearKeys();
     ownC("cleared", "");
-    memSay("reset");
     llResetScript();
 }
 
@@ -810,7 +786,7 @@ uEvent(key id, string sem, string arg) {
             sendSync();
             return;
         }
-        if (llList2Integer(gPlayers, r+5) != 0) forfeit(r);
+        if (llList2Integer(gPlayers, r+5) != 0) dropPlayer(r, "forfeits");
         return;
     }
     integer pRow = findPlayer(id);
@@ -838,7 +814,7 @@ uEvent(key id, string sem, string arg) {
             gOwnership += [space, pRow];
             sayC("buys", llList2String(gPlayers, pRow+1) + "|" +
                  deedName(space));
-            saveState(); endTurn();
+            endTurn();
         } else { tellC(id, "cantafford", ""); endTurn(); }
     }
     else if (sem == "PASS")
@@ -856,7 +832,7 @@ uEvent(key id, string sem, string arg) {
         if (gDie1 == gDie2) {
             gPlayers = llListReplaceList(gPlayers, [0], pRow+4, pRow+4);
             doRoll(pRow);
-        } else { sayC("nodoubles", ""); saveState(); endTurn(); }
+        } else { sayC("nodoubles", ""); endTurn(); }
     }
     else if (sem == "BUILD") buildHouse(pRow, (integer)arg);
     // banker auction results; gAuctWait gates stale messages and
@@ -864,23 +840,16 @@ uEvent(key id, string sem, string arg) {
     else if (sem == "AUCW") {
         if (gAuctWait == 0) return;
         integer aSpace = gAuctWait - 1;
-        list f = llParseString2List(arg, ["|"], []);
-        integer aAmt = (integer)llList2String(f, 1);
+        integer aAmt = (integer)llList2String(
+            llParseString2List(arg, ["|"], []), 1);
         integer aRow = findPlayer(id);
         gAuctWait = 0;
-        if (aRow < 0 || llList2Integer(gPlayers, aRow+5) == 0 ||
-            aAmt < 0 || aAmt > llList2Integer(gPlayers, aRow+2)) {
-            sayC("aucnone", deedName(aSpace));
-            endTurn();
-            return;
-        }
-        if (aAmt > 0) {
-            spend(aRow, aAmt);
+        // spend() re-validates the price, so a stale or forged
+        // result just settles as "no sale"
+        if (aAmt > 0 && aRow >= 0 && spend(aRow, aAmt)) {
             gOwnership += [aSpace, aRow];
             sayC("aucbuys", llList2String(gPlayers, aRow+1) + "|" +
                  deedName(aSpace) + "|" + (string)aAmt);
-            saveState();
-            sendSync();
         } else sayC("aucnone", deedName(aSpace));
         endTurn();
     }
@@ -973,12 +942,12 @@ tryBoot() {
     findDecks();
     loadState();
     // the game rezzes these from inventory; warn early if missing
-    if (llGetInventoryType("Die") != INVENTORY_OBJECT)
-        ownC("nodie", "");
-    if (llGetInventoryType("Player Pebble") != INVENTORY_OBJECT)
-        ownC("nopebble", "");
-    if (llGetInventoryType("Marker") != INVENTORY_OBJECT)
-        ownC("nomarker", "");
+    list inv = ["Die", "nodie", "Player Pebble", "nopebble",
+                "Marker", "nomarker"];
+    integer i;
+    for (i = 0; i < 6; i += 2)
+        if (llGetInventoryType(llList2String(inv, i)) != INVENTORY_OBJECT)
+            ownC(llList2String(inv, i + 1), "");
     // resume a persisted game: renderer re-renders every temp object
     if (gInGame) {
         sayC("resume", "");
