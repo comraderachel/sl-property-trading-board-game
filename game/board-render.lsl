@@ -1,10 +1,18 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.5
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.6
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.6: floating status line. llSetText above the board shows every
+// ALIVE player's name and money, with the current player's entry
+// marked "(turn)": "Alice L$1500 | Bob L$1440 (turn) | ...". It is
+// rendered from the same players/cur linkset keys the pebbles use,
+// so it refreshes on every SYNCR (the engine syncs after every money
+// or turn change). Cleared on POOFALL and at boot, because floating
+// text survives a script reset; a running game restores it through
+// the boot RQ -> SYNCR path.
 // v0.3.5: dice fix. After POOFALL the die keys are NULL, so a
 // DICEROLL that had to rez fresh dice dropped both DIE| commands on
 // the floor (the keys only bind later, in object_rez) and the dice
@@ -53,7 +61,8 @@
 // tables moved to linkset data; its compiled game code alone collided.
 // This script owns everything visual: the temp-rezzed dice, player
 // pebbles and house/hotel markers, the coordinate math, the 45 s
-// refresh cycle and the object bindings. The engine keeps every game
+// refresh cycle, the object bindings, and the floating status line
+// (players, money, whose turn). The engine keeps every game
 // decision.
 //
 // STATE-DRIVEN since v0.2.0: the engine persists its whole state to
@@ -276,10 +285,38 @@ refreshAll() {
 clearAll() {
     poofAll();
     poofTests();
+    llSetText("", <1.0, 1.0, 1.0>, 0.0);   // game over: clear status
     gPbSeat = []; gPbSpace = []; gPbNudge = [];
     gMarkerCsv = "";
     gRunning = FALSE;
     llSetTimerEvent(0.0);
+}
+
+// the floating status line: every ALIVE player with their money, the
+// current player marked "(turn)". Read from the same linkset keys the
+// pebbles use, so one SYNCR refreshes both. An empty alive set clears
+// the text. Player row fields: 0 key, 1 name, 2 cash, 3 space,
+// 4 jail-left, 5 alive; "cur" is the current player's flat base index.
+statusShow() {
+    list rows = llParseString2List(llLinksetDataRead("players"),
+                                   [";"], []);
+    integer cur = (integer)llLinksetDataRead("cur");
+    integer n = llGetListLength(rows);
+    string s = "";
+    integer i;
+    for (i = 0; i < n; i++) {
+        string row = llList2String(rows, i);
+        if (row != "") {   // the trailing row separator arrives empty
+            list r = llParseString2List(row, [","], []);
+            if (llList2Integer(r, 5) == 1) {
+                if (s != "") s += " | ";
+                s += llList2String(r, 1) + " L$" +
+                     (string)llList2Integer(r, 2);
+                if (i * 6 == cur) s += " (turn)";
+            }
+        }
+    }
+    llSetText(s, <1.0, 1.0, 1.0>, 1.0);
 }
 
 // the full state-driven render: markers from the "houses" pairs, dice
@@ -347,6 +384,7 @@ renderAll() {
             }
         }
     }
+    statusShow();   // the status line refreshes with the pebbles
 }
 
 // ---------- command parser ---------------------------------------------------
@@ -401,6 +439,7 @@ default {
         integer h = (integer)("0x" + llGetSubString((string)llGetKey(), 0, 6));
         gDialogCh = -(h % 1000000000) - 1;
         loadCoords();
+        llSetText("", <1.0, 1.0, 1.0>, 0.0);   // wipe stale status text
         // ask the engine to re-send the render commands for a running
         // game; if none is running the engine stays silent
         llMessageLinked(LINK_THIS, 7402, "RQ", "");
