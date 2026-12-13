@@ -1,10 +1,13 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.7
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.8
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.8: status line lists each player on their OWN line (join is
+// "\n" instead of " | "), so four players read as a tidy stack above
+// the board instead of one long line.
 // v0.3.7: lone-pebble centering fix. seatOffset returned a corner
 // nudge even for occupancy slot 0, so the FIRST (and usually only)
 // pebble on a space sat about 6 cm diagonally off the calibrated
@@ -314,7 +317,7 @@ statusShow() {
         if (row != "") {   // the trailing row separator arrives empty
             list r = llParseString2List(row, [","], []);
             if (llList2Integer(r, 5) == 1) {
-                if (s != "") s += " | ";
+                if (s != "") s += "\n";
                 s += llList2String(r, 1) + " L$" +
                      (string)llList2Integer(r, 2);
                 if (i * 6 == cur) s += " (turn)";
