@@ -1,10 +1,21 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.4.2: tumble keyframes are RELATIVE, not absolute. KFM reads
+// each keyframe "relative to the previous transform of the object"
+// (wiki), so v0.4.1's absolute positions made the simulator treat the
+// die's whole region coordinate as a per-frame displacement: velocity
+// "required to reach frame 0 is too large. Max value is 250" and the
+// tumble died. The keyframes are now DELTAS that sum back to zero
+// (hop out, wander, return home), the rotation deltas chain on the
+// local frame with a computed final delta that lands exactly on the
+// settle rotation, and every duration is a whole number of KFM
+// frames (6/45 or 7/45 s; 6/45 is the practical minimum, the old
+// 0.12 s steps were under it).
 // v0.4.1: tumble fix. The keyframe list was built as [[pos, rot],
 // dur, ...]: NESTED lists, which LSL forbids ("Lists may not contain
 // lists" at the first DIE| in world, which aborted the handler so the
@@ -119,31 +130,55 @@ showFace(integer face) {
     llSetRot(llRotBetween(axis, <0.0, 0.0, 1.0>));
 }
 
-// the roll animation: five keyframes over ~0.7 s. The die hops a few
+// the roll animation: five keyframes over ~0.73 s. The die hops a few
 // centimeters while twisting through random orientations and lands
-// face-up. Keyframe positions are region-absolute, so the hop always
-// returns to the exact rezzed spot; the last keyframe is the settle
-// rotation, which is why no separate end pose is needed.
+// face-up back on its exact rezzed spot (the translation deltas sum
+// to zero and the final rotation delta lands on the settle rotation;
+// showFace after the sleep pins it exactly either way).
 tumble(integer v) {
+    // KFM keyframes are RELATIVE to the previous transform: the
+    // translation entries are deltas that must sum back to zero for
+    // the die to land where it started, and each rotation entry is a
+    // local-frame delta chained onto the previous orientation
     vector home = llGetPos();
+    rotation r0 = llGetRot();
     rotation settle = llRotBetween(llList2Vector(gDieAxes, v - 1),
                                     <0.0, 0.0, 1.0>);
     float hop = 0.05 + llFrand(0.04);
+    // hop waypoints (region-absolute, used only to build the deltas)
+    vector p1 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
+                        hop * 0.6>;
+    vector p2 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
+                        hop>;
+    vector p3 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
+                        hop * 0.3>;
+    vector p4 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
+                        hop * 0.1>;
+    // random tumble twists; the final delta is computed so the chain
+    // r0*r1*r2*r3*r4*r5 ends exactly on the settle rotation
+    rotation r1 = randRot();
+    rotation r2 = randRot();
+    rotation r3 = randRot();
+    rotation r4 = randRot();
+    rotation r5 = (ZERO_ROTATION / (r0 * r1 * r2 * r3 * r4)) * settle;
+    // durations are whole KFM frames (multiples of 1/45 s) and never
+    // below the 6/45 s practical minimum
+    float t1 = 7.0 / 45.0;
+    float t2 = 7.0 / 45.0;
+    float t3 = 7.0 / 45.0;
+    float t4 = 6.0 / 45.0;
+    float t5 = 6.0 / 45.0;
     llSetKeyframedMotion([
-        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.6>,
-        randRot(), 0.14,
-        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop>,
-        randRot(), 0.16,
-        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.3>,
-        randRot(), 0.15,
-        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.1>,
-        randRot(), 0.13,
-        home, settle, 0.12],
+        p1 - home, r1, t1,
+        p2 - p1, r2, t2,
+        p3 - p2, r3, t3,
+        p4 - p3, r4, t4,
+        home - p4, r5, t5],
         [KFM_MODE, KFM_FORWARD]);
     // keyframed motion runs on its own; hold still until it lands,
     // then pin the face exactly (also the fallback path if the motion
     // could not run at all)
-    llSleep(0.75);
+    llSleep(0.85);
     showFace(v);
     memSay("roll");
 }
