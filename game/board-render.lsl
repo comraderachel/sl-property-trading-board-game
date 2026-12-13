@@ -1,10 +1,13 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.2: compile fix. renderAll's move path still used the old
+// PEBBLE_DZ constant, which the v0.3.0 measured-geometry pass
+// renamed to gPbDz, so the script could not compile.
 // v0.3.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
@@ -316,7 +319,7 @@ renderAll() {
             if (tok == NULL_KEY) rezPebbleAt(i, space, nudge);
             else {
                 vector pos = spacePos(space, nudge);
-                pos.z += PEBBLE_DZ;
+                pos.z += gPbDz;
                 sendO(tok, "MOVE|" + (string)pos);
             }
         }
