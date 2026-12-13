@@ -1,105 +1,24 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.8
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.9
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.3.8: status line lists each player on their OWN line (join is
-// "\n" instead of " | "), so four players read as a tidy stack above
-// the board instead of one long line.
-// v0.3.7: lone-pebble centering fix. seatOffset returned a corner
-// nudge even for occupancy slot 0, so the FIRST (and usually only)
-// pebble on a space sat about 6 cm diagonally off the calibrated
-// point on every space. Slot 0 is now exactly the calibrated touch
-// point; slots 1-3 keep the distinct corner nudges.
-// v0.3.6: floating status line. llSetText above the board shows every
-// ALIVE player's name and money, with the current player's entry
-// marked "(turn)": "Alice L$1500 | Bob L$1440 (turn) | ...". It is
-// rendered from the same players/cur linkset keys the pebbles use,
-// so it refreshes on every SYNCR (the engine syncs after every money
-// or turn change). Cleared on POOFALL and at boot, because floating
-// text survives a script reset; a running game restores it through
-// the boot RQ -> SYNCR path.
-// v0.3.5: dice fix. After POOFALL the die keys are NULL, so a
-// DICEROLL that had to rez fresh dice dropped both DIE| commands on
-// the floor (the keys only bind later, in object_rez) and the dice
-// just snapped via FACE| at bind; one die did not visibly move at
-// all when the stored object already showed the rolled face. A roll
-// on fresh dice now queues the intent in gDiceRoll and fires DIE|
-// from object_rez at bind, so every roll tumbles. FACE| stays for
-// refresh binds.
-// v0.3.4: compile fix, same rule as v0.3.3. The object_rez
-// measurement lines used llList2Float(bb, 0).z: member access on a
-// call result (illegal) AND a type error, since llList2Float returns
-// a float. The bounding box list holds vectors; all seven lines now
-// read llList2Vector(bb, 0) into a local first.
-// v0.3.3: compile fix. LSL forbids component access on a call result
-// (llGetScale().z is invalid syntax); dieSpot and calShow now read
-// the vector into a local before using .z.
-// v0.3.2: compile fix. renderAll's move path still used the old
-// PEBBLE_DZ constant, which the v0.3.0 measured-geometry pass
-// renamed to gPbDz, so the script could not compile.
-// v0.3.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// v0.3.0: measured geometry. Every temp object is measured with
-// llGetBoundingBox at bind time: pebble flush height, marker
-// seating and the die's dice-spot z are computed from the real
-// object instead of hand-measured constants, so swapped Die /
-// Player Pebble / Marker objects seat correctly with no script
-// edit (defaults keep the old look until a real object binds).
-// New CALSHOW command: on calibration start the Board Data
-// script asks for one of each item (test pebble tinted seat 0,
-// a house-tinted marker, one die showing a face) rezzed where
-// the real ones sit, so the owner can check size, tint and
-// seating; RELOAD re-rezzes them on the fresh coords and the
-// next game render (SYNCR/DICEROLL/RSTART/POOFALL) sweeps them.
-// v0.2.1: audit pass. Co-located pebbles get DISTINCT occupancy
-// offsets (the old nudge count gave every shared-space pebble the
-// same offset, so they stacked), a dead player's pebble is poofed
-// and purged from the refresh cache at the next SYNCR (it used to
-// linger and re-rez forever), and loadCoords stops at an empty row
-// instead of shifting every following space by one.
-// Goes in the ROOT prim as a THIRD script next to "Board Code" (engine)
-// and "Board Data" (tables). Suggested script name: "Board Renderer".
-//
-// WHY: the engine's 64 KB Mono budget was at the ceiling even after the
-// tables moved to linkset data; its compiled game code alone collided.
-// This script owns everything visual: the temp-rezzed dice, player
-// pebbles and house/hotel markers, the coordinate math, the 45 s
-// refresh cycle, the object bindings, and the floating status line
-// (players, money, whose turn). The engine keeps every game
-// decision.
-//
-// STATE-DRIVEN since v0.2.0: the engine persists its whole state to
-// LINKSET DATA (keys "players", "houses", "dice") and the renderer
-// reads those keys itself, so the engine no longer builds display
-// commands at all (that code was pushing it past its 64 KB budget).
-//
-// COMMANDS from the engine (num 7401, pipe-separated):
-//   SYNCR        re-read the players/houses/dice keys and re-render
-//                everything: markers, pebble positions (with the
-//                occupancy nudges computed here), dice faces
-//   DICEROLL|d1|d2   tumble the dice to new values; dice rezzed by
-//                the roll itself tumble at bind, FACE| is for
-//                refresh binds
-//   RSTART       game on: arm the refresh cycle
-//   POOFALL      game over: remove everything, stop the cycle
-//   RELOAD       re-read the coords linkset data (sent by the Board
-//                Data script when its calibration capture completes)
-//
-// On its own boot the renderer asks the engine for a re-render (num 7402)
-// so a resumed game rebuilds its display no matter which script reset
-// first.
-//
-// The die / pebble / marker OBJECT scripts are unchanged: they still
-// listen on the board's dialog channel (same object key, same formula)
-// for DIE| FACE| MOVE| COLOR| POOF.
+// Root-prim script "Board Renderer": owns everything visual - temp-
+// rezzed dice, pebbles, house/hotel markers, coords math, the 45 s
+// refresh cycle, object bindings and the floating status line
+// (llSetText above the board, one player per line, current player
+// marked "(turn)"). Reads the players/houses/dice/cur linkset keys
+// itself; temp objects are measured with llGetBoundingBox at bind.
+// Engine commands on num 7401: SYNCR, DICEROLL|d1|d2, RSTART, POOFALL,
+// RELOAD, CALSHOW. Boot asks the engine on num 7402 (RQ) for a
+// re-render. The Die/Pebble/Marker objects take DIE| FACE| MOVE|
+// COLOR| POOF on the board dialog channel.
+// v0.3.9: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
-// ---------- tunables --------------------------------------------------------
 integer TEMP_REFRESH_S = 45;   // temp prims die in ~60s; rebuild cycle
 // two dice spots near the board center; x/y only (z is computed from
 // the measured die so it always sits flush). Edit x/y to taste.

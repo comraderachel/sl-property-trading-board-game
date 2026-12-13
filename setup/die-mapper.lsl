@@ -1,49 +1,19 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE FACE MAPPER  v0.2.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE FACE MAPPER  v0.2.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.2.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// Drop this in ONE die prim (a cube textured with the six dice-face
-// textures, one face per texture). It GUIDES you: it tells you which pip
-// face to touch next, assigns that value to the face you touch, saves every
-// assignment as it goes (survives reset), and prints the paste-ready dump
-// automatically when all six are done.
-//
-// USAGE (guided)
-//   1. Put the six dice textures on the die (one per face), any order.
-//   2. It announces:  "NEXT: touch the face showing 1 pip(s)".
-//   3. Touch that face. The value is assigned and saved, and it announces
-//      the next one: 2, 3, 4, 5, 6.
-//   4. Miss a face? /1 undo removes the last assignment and re-announces.
-//   5. At 6/6 it dumps the DIE lines automatically. Paste them to the
-//      script author.
-//   6. /1 test N rotates the die so the N face points up (visual check).
-//
-// COMMANDS (owner, channel 1)
-//   /1 undo    remove the last assignment     /1 next   re-announce the next
-//   /1 set N   manual override: assign value N (1-6) to the last touched face
-//   /1 list    current assignments           /1 test N rotate value N up
-//   /1 dump    paste-ready engine table      /1 reset  clear all
-//   /1 help    this list
-//
-// HOW THE MAPPING WORKS (for the author)
-//   The touch position minus the prim center, divided by the prim rotation,
-//   gives the touched face's normal in the die's own frame. That axis is
-//   stored per pip value. To show value N, the engine computes:
-//     L = llRotBetween(axisN, <0,0,1> / llGetRootRotation());
-//     local rotation L, i.e. world rotation L * root rotation,
-//   which turns the N face up no matter how the board is rotated later.
-//   The axis is intrinsic to the die, so it survives linking unchanged.
-//
-// LSL constraints: no `continue`, helpers defined before first use, typed
-// return on every value-returning function, no llGetSign (it does not
-// exist), no string-to-key validation tricks.
+// Standalone tool (superseded by the die script's built-in mapper).
+// Drop in ONE die prim with the six pip textures on its faces; it
+// announces the next value, you touch that face, it assigns and saves
+// (survives reset) and dumps the paste-ready lines at 6/6. The touched
+// face's axis = (touch pos - center) / rotation, stored per value;
+// show value N with llRotBetween(axisN, <0,0,1>) as a local rotation.
+// Channel 1 (owner): /1 undo set N list test N dump reset next help.
+// v0.2.2: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 integer CH = 1;
@@ -195,7 +165,7 @@ default {
         loadMap();
         gNext = nextValue();
         llListen(CH, "", llGetOwner(), "");
-        llOwnerSay("Die Mapper v0.2.1 ready. " +
+        llOwnerSay("Die Mapper v0.2.2 ready. " +
                    (string)(llGetListLength(gMap)/3) +
                    "/6 values assigned. Say /1 help.");
         announceNext();

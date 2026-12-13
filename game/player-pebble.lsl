@@ -1,33 +1,18 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - PEBBLE MOVER  v0.2.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PEBBLE MOVER  v0.2.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.2.3: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// Goes inside the "Player Pebble" object in the board root inventory.
-// The board temp-rezzes one pebble per player with its dialog channel as
-// the rez param; the pebble then obeys only that board.
-//
-// Protocol with the board (all messages on the rez-param channel):
-//   MOVE|<global position>: llSetPos to it (board adds the flush-height
-//     z offset itself, so the position arrives ready to use).
-//   COLOR|<vector>: tint the pebble to the player's seat color.
-//   POOF: llDie. The board refreshes temp prims about once a minute
-//     (the region sweeps temp objects after ~60 seconds) and removes
-//     the old set first so nothing doubles up.
-// The board's key is learned from the first speaker on the channel (the
-// channel is derived from the board's key, and only the board rezzes
-// pebbles with it).
-//
-// The pebble flags itself temp on rez (PRIM_TEMP_ON_REZ), so it never
-// counts against the parcel prim limit.
-//
-// No `continue`, no forward references, no key-cast validation tricks.
+// Goes in the "Player Pebble" object in the board root inventory; the
+// board temp-rezzes one per player with its dialog channel as rez
+// param. Protocol on that channel: MOVE|<global pos> (board adds the
+// flush-height z), COLOR|<rgb>, POOF. The board key is learned from
+// the first speaker on the channel. Temp on rez. No `continue`, no
+// forward references.
+// v0.2.4: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;

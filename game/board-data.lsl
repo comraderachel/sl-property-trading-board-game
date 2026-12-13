@@ -1,114 +1,22 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.8.9: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// v0.9.2: three new narration codes for the engine's start-order
-// roll (engine v0.9.12): orderroll (no args), ordertie
-// (args count|score) and startorder (args comma-joined names).
-// v0.9.1: seatcolor is a public whisper ("<name> has the X
-// pebble.", args name|index) instead of a private IM.
-// v0.9.0: takes over the pending-card interaction from the engine
-// (engine v0.9.10): owns the deck-prim link numbers (findDecks plus a
-// CHANGED_LINK handler), the card-wait state, the deck-touch routing,
-// the Roll / die / board gates while a draw is pending, and the
-// stalled-draw timeout (new CARDW and TICK verbs on 7403; EV|TIMEOUT
-// back on 7404 when no card was pending). SYNC clears any stale
-// pending draw, which also fixes the old engine bug where a forfeit
-// mid-draw left the next player gated on a dead man's card.
-// v0.8.8: the banker split. Card draws, Status, Deeds and Dump
-// State move to the new Board Banker script (num 7405); this
-// script forwards Deeds and Dump State presses to the banker
-// and keeps only windows, narration templates and calibration.
-// rowOfKey now returns the engine LIST INDEX (row * 6) that the
-// own CSV stores, fixing the Deeds/Build miss for players 2-4.
-// v0.8.7: calibration start tells the renderer (CALSHOW on 7401)
-// so it rezzes one of each temp item (pebble, marker, die) as
-// a visual check; the renderer re-rezzes them on the fresh
-// coords at RELOAD and sweeps them on the next game render.
-// v0.8.6: turn windows pop automatically (the engine sends
-// MMAIN at turn start), an out-of-turn touch opens a wait
-// window with Leave, the main and jail windows gain a Leave
-// button (mid-game Leave forfeits to the bank), joiners hear
-// their pebble color, and an always-on dice-relay listen
-// forwards ROLLME touches from the board-owned dice as
-// EV|ROLL so clicking a die rolls for the active player.
-// v0.8.5: the DBG DLG owner-chat line is removed (all dialogs were
-// confirmed working in world 2026-12-11: seat, join, buy).
-// v0.8.4: audit pass. SYNC re-reads the players/cur/ingame linkset
-// keys (the engine sends the bare verb), the TOUCH relay dropped the
-// unused position field, and the dead SAY/TELL/OWNSAY/DUMP/CALSTART
-// verb branches are gone (nothing ever sent them).
-// Goes in the ROOT prim of the board linkset as a SECOND script next to
-// "Board Code" (suggested script name: "Board Data"). This ONE script does
-// two jobs, so the whole board stays at THREE scripts:
-//   1. DATA: it reads the "Board Data" NOTECARD from the root inventory and
-//      seeds the deed table and both card decks into linkset data.
-//   2. UI: it owns every piece of resident-facing input and output.
-//
-// WHY THE STRINGS LIVE IN A NOTECARD: the deed names and card texts are the
-// whole brand of the game. Keeping them in a notecard means anyone running
-// their own version rebrands the entire game by editing text, never LSL
-// code, and the script keeps its literals (and its budget) free. The
-// notecard is read line by line through the dataserver event at every boot
-// and re-seeds the linkset data, so editing the notecard and resetting this
-// script applies changes with no recompile.
-//
-// NOTECARD FORMAT (file: board-data.txt in the repository):
-//   - lines starting with # and blank lines are ignored
-//   - t|Game title                shown in menus and the ready whisper;
-//                                  falls back to the board prim name
-//   - j|Jail place name           used in jail narration and the jail
-//                                  window; falls back to the word "jail"
-//   - d|Name|type|price|group     one deed, 40 lines in board order 0..39
-//   - f|Card text|effect         one Fate card (no "|" in the text)
-//   - u|Card text|effect         one Community Fund card
-//   - lines are capped at 255 bytes by the dataserver; keep them short
-//
-// KEYS WRITTEN (idempotent, safe to reset anytime):
-//   deed0 .. deed39   "Name|type|price|group"  one key per board space
-//   chance            the Fate deck CSV, cards "text|effect" comma-joined
-//   chest             the Community Fund deck CSV
-//   coords            the 40-space capture blob, seeded from the built-in
-//                     fallback ONLY when the key is empty, so a live
-//                     calibration is NEVER clobbered
-//
-// Commands FROM the engine (llMessageLinked num 7403, pipe-separated).
-// Narration arrives BY CODE, not as text: this script owns every
-// sentence template (see txt() below), so the engine script compiles
-// with no resident-facing strings at all.
-//   SAYC|code|args            whisper the rendered text on channel 0
-//   TELLC|key|code|args       instant-message one agent
-//   OWNC|code|args            llOwnerSay to the owner
-//   DLG|ctx|key|data          engine window: join, buy, seat (the
-//                             title AND the buttons are rendered here
-//                             from ctx)
-//   MMAIN|key|money|jail      open the player's main or jail window
-//   SYNC                      state mirror: re-read the players/
-//                             cur/ingame linkset keys
-//   (v0.8.8: STATUS and DRAW moved to the Board Banker script, and
-//    the Deeds / Dump State presses now travel to it on num 7405)
-//
-// Events TO the engine (num 7404):
-//   (the old ADM relay is gone: menu/calibrate words are handled here)
-//   EV|sem|key|arg            interpreted press: START, LEAVE, ROLL,
-//                             STATUS, BUY, PASS, JAILPAY, JAILROLL,
-//                             BUILD|sp, OMEM|button-text, CARD|effect
-//   TOUCH|link|key            raw touch
-//   SYNCQ                     engine answers with SYNC
-//
-// BOOT: the engine boots as soon as the linkset data key deed39 exists, so
-// this reader buffers the deeds and writes deed39 LAST; a partial read can
-// never boot the engine on a half-seeded table. On the very first boot ever
-// the engine's poll timer waits until the read finishes. On later boots the
-// previous keys still exist, the engine boots on them, and this pass
-// re-seeds the same (or newly edited) values over the top.
+// Root-prim script "Board Data" next to "Board Code". Two jobs.
+// DATA: reads the "Board Data" notecard (board-data.txt) at every boot
+// and seeds linkset keys deed0..deed39, chance, chest, coords.
+// Notecard lines: t|title, j|jail name, d|name|type|price|group (40
+// deeds in board order), f|text|effect (Fate), u|text|effect
+// (Community Fund); # and blank lines ignored, 255-byte line cap.
+// UI: every dialog window, narration template (txt() codes) and the
+// pending-card interaction (CARDW/TICK on 7403, answers EV|CARD or
+// EV|TIMEOUT on 7404); owns the deck prims. Channels: 7401 -> renderer,
+// 7403 -> data, 7404 -> engine, 7405 engine -> banker.
+// v0.9.3: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 string  NOTE = "Board Data";   // notecard name in the root inventory

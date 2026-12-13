@@ -1,196 +1,30 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.13
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.14
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.9.13: memory offload - the ordering roll moves to the banker.
-// The v0.9.12 orderRoll() pushed this script past its memory edge
-// (field Stack-Heap Collision). The whole roll loop now lives in
-// the Board Banker (v0.2.0), the richest script (~35 KB free):
-// startGame sends ORDER on 7405 and the banker rolls, narrates
-// (through the data script's SAYC relay with the SAME codes, so
-// chat reads identically), tumbles the dice on 7401 and replies
-// EV|ORDERED||csv|d1|d2 on 7404. applyOrder() applies the csv,
-// persists, renders and opens the first turn; with no banker
-// script present the seats play in join order. orderFromCsv is
-// shared with loadState. The engine keeps only the small apply
-// path; the heavy loop, its lists and the per-roll sleeps are
-// gone from this script.
-// v0.9.13 also moves rent pricing to the banker (RENT|space|roll on
-// 7405, EV|RENT||amount|ownerRow back on 7404, gRentWait gates stale
-// replies): rentFor, ownsFullGroup and countType leave the engine,
-// the banker reads the same deed/own/houses keys it already owns.
-// And a real pre-existing bug fixed: AUCW/AUCN sat behind the
-// current-player gate in uEvent, but the auction winner is usually
-// another player, so the settle message was dropped as "not turn"
-// and the game hung with the auction flag set. The banker results
-// (AUCW/AUCN/RENT) now run before the turn gate.
-// v0.9.12: start order by dice roll. startGame runs orderRoll():
-// every seated player rolls two dice (narrated, the board dice
-// tumble), the highest unique sum takes the next turn slot, and
-// the players tied at the top roll again until the order is
-// unique. The order lives in gOrder (linkset key "order", saved
-// with the rest of the state; loadState rebuilds seat order when
-// the key is missing) and endTurn walks it instead of plain
-// seat order. Pebble colors stay bound to the seat the player
-// took at join.
-// v0.9.11: the seat-color line at join is a public whisper now
-// ("<name> has the X pebble."), not a private IM to the joiner.
-// v0.9.10: second boot-fit cut, structural. The pending-card
-// interaction (deck-prim routing, draw gating, the stalled-draw
-// timeout) moves to the data script: the engine sends CARDW|type|key
-// on landing and TICK when the turn timer fires; the data script
-// draws a pending card itself or answers EV|TIMEOUT. The engine
-// loses findDecks, the deck globals and all card-wait state; the
-// turntimeout/nobanker narration moved with them. Plus: toJail
-// helper, unified SAYC/TELLC/OWNC tails, inline hasBanker.
-// v0.9.9: boot-fit slimming pass. The v0.9.7 auction mediation
-// pushed the compiled script past the 64 KB budget: it saved clean
-// but died with Stack-Heap Collision at load, before the first MEM
-// line. No feature or protocol changed: bankrupt and forfeit merge
-// into one dropPlayer (same narration codes), saveState/sendSync
-// calls before endTurn are dropped (beginTurn always does both), the
-// railroad rent ladder folds into one llPow line, the boot inventory
-// warnings run in a loop, the AUCW settlement leans on spend()'s own
-// validation, and MEM checkpoints trim to boot/ready/turn/end.
-// v0.9.8: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// v0.9.7: the banker split. Card draws, Status, Deeds, Dump State
-// and the new property auctions move to the Board Banker script
-// (num 7405); the engine keeps only the rules: passing on or being
-// unable to afford an unowned property starts an auction among the
-// alive players (L$10 bid steps, 30 s prompt windows, the turn
-// timeout pauses while gAuctWait holds), and EV|AUCW / EV|AUCN
-// settle the sale. End Game and Reset also send AUCTSTOP.
-// v0.9.6: the current player's window pops automatically at
-// turn start, touching the board out of turn opens a wait
-// window with a Leave option, Leave during a game forfeits
-// (deeds and houses return to the bank), joiners are told
-// their pebble color, and the dice are clickable (the die
-// relays the touch through the data script as EV|ROLL).
-// v0.9.5: End Game fully clears the game-state linkset keys
-// (players, own, houses, cur, dice, ingame) and the in-memory
-// player lists, then sends SYNC so the UI mirror empties; it
-// used to leave the seated players in the keys and in RAM, so
-// a reset board still acted like the old players were joined.
-// End Game and owner Reset share one clearKeys() helper.
-// v0.9.4: audit pass. SYNC is now a bare verb (the UI re-reads the
-// players/cur/ingame linkset keys itself), the TOUCH relay dropped
-// the unused position field, seated players persist at join time and
-// the contract comments match the v0.9.3 dialog change.
-// v0.9.3: dialog BUTTONS no longer travel over the link message. The
-// engine sends only DLG|ctx|id|text and the UI script owns the button
-// sets (it already owned the window titles). This removes the button
-// transport that failed in world (dialogs rendered with an empty
-// button list and the viewer fell back to a single OK button).
-// FITS THE 64 KB BUDGET: cards are drawn by the Board UI script (it
-// picks the card, whispers it and sends the effect back as EV|CARD),
-// and the pending-action pump is gone: the engine calls landOn
-// directly. Measured in world: the stripped v0.6-b1 base build booted
-// with 8160 bytes free, but the full v0.7.1 build still collided at
-// boot, so v0.8.0 slimmed the engine: dumpState, deckNameOf and the
-// even-build loop moved out (the UI script already owns all three
-// jobs), the CSV pair reader/writer, the full-group rent check, the
-// owned-type counts, move-and-land and the MMAIN line are each one
-// shared helper now, and startGame re-renders via resendRenders.
-// v0.8.0 still collided at boot, so v0.9.0 made the renderer fully
-// STATE-DRIVEN: the engine persists players/houses/dice to linkset
-// data and just says SYNCR; the renderer reads the keys itself,
-// computes the pebble occupancy nudges and builds every display
-// command. The engine no longer constructs PEBBLE, MOVE, MARKERS or
-// DICESHOW lines at all.
-// Goes in the ROOT prim of the board linkset.
-//
-// Linkset expected (3 prims):
-//   Root  = board prim (this script, board texture).
-//   2 child prims for the card decks, standing on the board for a
-//           stacked-cards look. Their NAMES must contain "Fate" and
-//           "Fund" (matched case-insensitively at startup). In play
-//           they are the physical card-draw buttons: landing on Fate
-//           or Community Fund prompts the player to touch that deck
-//           prim, and only that prim draws the card. No other buttons
-//           exist: every other touch on the linkset opens the menu.
-//   The die, player piece and build markers are NOT linked: they live
-//           in the root inventory as the objects "Die", "Player Pebble"
-//           and "Marker". All three are TEMP-REZZED while a game runs,
-//           so they never count against the parcel prim limit. The
-//           region sweeps temp prims roughly a minute after rez, so the
-//           renderer rebuilds them from state on a 45 s cycle.
-//
-// Inventory needed in the root:
-//   Die                     die object, die script inside; its six pip
-//                           textures sit on its six faces permanently,
-//                           values are shown by rotating the prim
-//   Player Pebble           player piece object, token script inside;
-//                           a glass half-sphere tinted per player color
-//   Marker                  the ONE build marker object (marker script
-//                           inside), rezzed for every house and every
-//                           hotel; the renderer tints it dark green
-//                           for a house or dark red for a hotel on bind, so
-//                           the object itself can stay neutral
-//
-// ALSO REQUIRED in this same root prim: the scripts "Board Data" and
-// "Board Renderer". Each script gets its own 64 KB Mono budget; this
-// engine held all four jobs before and collided at boot.
-//   Board Data     seeds the game tables into LINKSET DATA (region-side
-//                  storage that does not count against script memory;
-//                  keys deed0..deed39, chance, chest, coords, title,
-//                  jail) AND owns every listen, dialog window and piece
-//                  of chat text, builds the player menus from linkset
-//                  data, interprets its own windows into semantic
-//                  events, relays touches and runs the calibration.
-//   Board Renderer owns all rezzed objects: dice, pebbles, markers,
-//                  the 45 s refresh cycle and object binding.
-// Message numbers (llMessageLinked in the root prim):
-//   num 7401  engine -> renderer  SYNCR (re-read players/houses/dice
-//                             keys and re-render), DICEROLL, RSTART,
-//                             POOFALL, RELOAD
-//   num 7402  renderer -> engine  re-render request after a reset
-//   num 7403  engine -> UI  SAYC|code|args, TELLC|key|code|args,
-//                             OWNC|code|args (narration by code; the UI
-//                             script owns every sentence template),
-//                             DLG|ctx|key|data (engine window: join,
-//                             buy, seat; the UI owns the title AND the
-//                             buttons), MMAIN|key|money|jail (open
-//                             player menu), SYNC (UI re-reads the
-//                             players/cur/ingame keys for its mirror),
-//                             STATUS (UI prints players from its mirror),
-//                             CARDW|type|key (a card draw is pending;
-//                             the data script owns the deck routing),
-//                             TICK (turn timer ran out: the data script
-//                             draws a pending card or answers
-//                             EV|TIMEOUT)
-//   num 7405  engine -> banker  DRAW|deck|key, STATUS|key,
-//                             DEEDS|key, DUMP, AUCT|space, AUCTSTOP
-//   num 7404  UI -> engine  EV|sem|key|arg
-//                             (interpreted dialog press; sem CARD applies
-//                             a drawn card's effect, sem TIMEOUT passes
-//                             the turn), TOUCH|link|key,
-//                             SYNCQ (re-send the mirror)
-// The engine reads table rows on demand with llLinksetDataRead and
-// waits at boot until the data is present. With the UI script absent
-// the engine still runs, prints MEM eng boot/MEM eng ready and plays silently
-// (nobody can join); with the renderer absent the display stays dark.
-//
-// The engine is a CONDUCTOR: it holds state and rules only. Every
-// resident-facing sentence, menu title and dialog text lives in the
-// Board UI script, which renders it from the message codes below; no
-// narration string is compiled into this script.
-// Messaging (per design; all of it flows through the Board Data
-// script, which owns the UI):
-//   llWhisper   public table narration
-//   llInstantMessage  private messages to one agent
-//   llDialog    player actions/decisions
-//
-// LSL constraints respected: no `continue`, no forward references
-// (helpers defined before use), no key-cast validation.
+// Root-prim script "Board Code": game rules and state machine only.
+// Player rows are strided x6 in the "players" linkset key
+// (key,name,cash,space,jailLeft,alive); "cur" is a flat base index,
+// always a multiple of 6. Deed rows (keys deed0..deed39) are
+// name|type|price|group, type 0=prop 1=railroad 2=utility; the
+// own/houses CSVs store engine LIST indices. The ordering roll and
+// rent pricing live in the banker (memory); this script keeps the
+// apply path. Banker results (EV|ORDERED/RENT/AUCW/AUCN on 7404) run
+// before the turn gate; gAuctWait/gRentWait kill stale replies.
+// Channels: 7401 engine->renderer (SYNCR/DICEROLL/RSTART/POOFALL/
+// RELOAD/CALSHOW), 7402 renderer->engine (RQ), 7403 engine->data
+// (SAYC/TELLC/OWNC/DLG/MMAIN/SYNC/CARDW/TICK), 7404 ->engine
+// (EV|sem|key|arg, TOUCH, SYNCQ), 7405 engine->banker (DRAW/STATUS/
+// DEEDS/DUMP/AUCT/AUCTSTOP/ORDER/RENT). Deck prims are the two child
+// prims named *Fate* / *Fund*; Die/Pebble/Marker objects temp-rez
+// from the root inventory. No `continue`, no forward references.
+// v0.9.14: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
-// ---------- tunables --------------------------------------------------------
 integer MIN_PLAYERS   = 2;
 integer MAX_PLAYERS   = 4;
 integer START_MONEY   = 1500;

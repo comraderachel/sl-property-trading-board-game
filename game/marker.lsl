@@ -1,38 +1,18 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.3.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// Goes inside the ONE "Marker" object in the board root inventory. The
-// marker is a TWO-PRIM LINKSET, so every prim-wide operation must use
-// the LINK_* form or it would only touch the root prim:
-//   - the temp flag is set with llSetLinkPrimitiveParamsFast(LINK_SET),
-//     because PRIM_TEMP_ON_REZ would otherwise leave the child prim
-//     non-temp: it would count against the parcel prim limit and
-//     survive the region's temp sweep as an orphan.
-//   - the tint is set with llSetLinkColor(LINK_SET, ALL_SIDES),
-//     because llSetColor would only tint the root prim.
-//
-// The same object is rezzed for every house AND every hotel; the board
-// tints it HOUSE_COLOR (dark green) or HOTEL_COLOR (dark red) right
-// after rez, so the object itself can stay neutral.
-//
-// Protocol (rez param = channel):
-//   COLOR|<vector>: tint the whole linkset to the assigned kind.
-//   POOF: llDie (llDie removes the whole object, both prims). Temp
-//     prims are swept by the region after ~60 seconds, so the board
-//     rebuilds markers from state about once a minute and POOFs the
-//     old set first; POOF also sweeps them at game over.
-//
-// The marker flags the whole linkset temp on rez (PRIM_TEMP_ON_REZ),
-// so builds never count against the parcel prim limit.
-// No `continue`, no forward references.
+// Goes in the ONE "Marker" object (a TWO-PRIM linkset, so use the
+// LINK_* forms: llSetLinkPrimitiveParamsFast(LINK_SET, ...) for the
+// temp flag, llSetLinkColor(LINK_SET, ALL_SIDES) for the tint). One
+// object is rezzed for every house AND hotel; the board tints it
+// HOUSE_COLOR or HOTEL_COLOR right after rez. Protocol (rez param =
+// channel): COLOR|<vector>, POOF. Whole linkset temp on rez.
+// v0.3.2: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;

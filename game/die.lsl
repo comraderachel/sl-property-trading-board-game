@@ -1,147 +1,26 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.5.3: Prim Equivalency forcing, from the two forum threads on
-// this exact error. The mechanism, confirmed against the wiki page
-// and both threads: the complexity error fires when the LINKSET IS
-// NOT IN THE PRIM EQUIVALENCY SYSTEM. A plain legacy prim (physics
-// shape Prim, no materials, no mesh) is refused KFM no matter how
-// light it is; mesh objects always qualify. Convex hull is the
-// usual fix, and a blank specular MAP (materials entry) also
-// forces a legacy prim into the PE system even with the physics
-// shape left as Prim (thread-verified twice: "blank texture, grey
-// 64,64,64 color" fixed a plain cube). The 14:33/14:34 field test
-// was still v0.5.1, whose single PRIM_LINK_TARGET+LINK_ALL_CHILDREN
-// call may never have applied the root's convex hull at all. This
-// version stacks both scriptable fixes: the split shape calls
-// (v0.5.2) PLUS a blank specular map on every face (gloss 0,
-// environment 0, dark grey - visually nil), then verifies and
-// reports: shapes per link, the object's physics cost, and whether
-// the specular map actually took. If the report reads healthy and
-// Test Roll STILL errors, the prim itself is in a messed-up state
-// (a forum veteran's call): re-rez a fresh copy of the die, or
-// one build-tool edit of its physics shape, which persists through
-// take-to-inventory.
-// v0.5.2: KFM complexity diagnostic. The 14:31 field test: the die
-// booted setup mode (kfmSetup ran at 14:30), Test Roll STILL failed
-// with "Does your linkset exceed the complexity limit for
-// keyframing?", and the roll itself completed and settled (the
-// refusal is soft; unlike the v0.4.2 velocity error it does not
-// abort the handler, so showFace still pins the face and the game
-// works). The scripted equivalency setup is therefore not enough
-// for this die object. kfmSetup now VERIFIES instead of trusting:
-// the root and child shape sets are two separate calls (the old
-// PRIM_LINK_TARGET with an aggregate is the suspect form), it
-// reads back every link's physics shape, reads the object's
-// physics cost (keyframing needs it under 64) and reports all of
-// it to the owner. If the cost stays over 64 after the setup, the
-// object itself needs the one-time build-tool physics-shape edit
-// (Edit > Features > Physics shape: children None, root Convex
-// Hull) or a lighter die mesh; a script cannot fix that.
-// v0.5.1: touch-dead-after-reset fix. Every boot path lived in
-// on_rez, which never fires on a manual script reset or an
-// in-place script paste: the die compiled, showed Running, and
-// ignored every touch (gMapper stayed FALSE and gBoard NULL_KEY,
-// so touch_start returned silently, with no listens either). A
-// state_entry fallback now boots owner setup mode whenever the
-// script starts without a rez; on_rez sets gRez first and runs
-// before state_entry on a true rez, so a normal hand rez or
-// board rez boots exactly as before. A board die whose script
-// was reset mid-game also lands in setup mode: it is inert to
-// the game until the board sweeps and re-rezzes it, which is
-// safer than silently losing the relay channel.
-// v0.5.0: hand-rezzed setup menu. A die rezzed by hand (not by the
-// board) no longer drops straight into face mapping: touching it
-// opens an owner dialog with two options, Map Faces (the guided
-// mapping flow exactly as before) and Test Roll (tumble a random
-// value on every touch, the same keyframed motion the game uses).
-// The tumble's motion is owner-tunable and PERSISTS in the object
-// description as dphy=hopcm,swaycm,frames alongside dax=, so a die
-// tuned before it goes into the game keeps its physics there:
-// /1 roll [N], /1 hop <2-20 cm>, /1 sway <0-10 cm>, /1 frames
-// <6-15 KFM frames per waypoint>, /1 phy to show, /1 menu back to
-// the touch menu. Hand-rez boot now also reads dax=/dphy= and
-// applies the same KFM setup as game mode (non-physical,
-// convex-hull root, physics-less children) so test rolls animate
-// without the board.
-// v0.4.3: KFM prim equivalency setup. The 14:14 field error
-// "failed to play animation. Does your linkset exceed the complexity
-// limit for keyframing?" means the die's saved physics shape did not
-// meet KFM's requirements (Prim Equivalency, physics weight <= 64).
-// Game-mode on_rez now applies the wiki-recommended setup: root prim
-// to a convex hull, all child prims to no physics shape, which brings
-// any die object under the limit with no manual object edit.
-// v0.4.2: tumble keyframes are RELATIVE, not absolute. KFM reads
-// each keyframe "relative to the previous transform of the object"
-// (wiki), so v0.4.1's absolute positions made the simulator treat the
-// die's whole region coordinate as a per-frame displacement: velocity
-// "required to reach frame 0 is too large. Max value is 250" and the
-// tumble died. The keyframes are now DELTAS that sum back to zero
-// (hop out, wander, return home), the rotation deltas chain on the
-// local frame with a computed final delta that lands exactly on the
-// settle rotation, and every duration is a whole number of KFM
-// frames (6/45 or 7/45 s; 6/45 is the practical minimum, the old
-// 0.12 s steps were under it).
-// v0.4.1: tumble fix. The keyframe list was built as [[pos, rot],
-// dur, ...]: NESTED lists, which LSL forbids ("Lists may not contain
-// lists" at the first DIE| in world, which aborted the handler so the
-// die never animated AND never settled its face). The keyframes are
-// now FLAT pos, rot, dur tuples, the form llSetKeyframedMotion takes.
-// v0.4.0: the die mapper is built in. Rezzed BY THE BOARD (rez param =
-// the dialog channel) the die serves the game exactly as before. Rezzed
-// BY HAND (param 0) it enters face-mapping mode for the owner: touch the
-// six pip faces in the order it asks, with /1 undo, /1 set N, /1 list,
-// /1 test N, /1 dump, /1 reset, /1 help. A completed pass stores the
-// axes in the OBJECT DESCRIPTION ("dax=012345", one digit per pip value),
-// and the description survives take-to-inventory, so the game-mode boot
-// reads it and uses the mapped axes with no script edit: swap in any
-// die object, map it once, take it back into the board root inventory
-// as "Die". The old setup/die-mapper.lsl tool is superseded by this.
-
-// v0.3.0: realistic tumble. The DIE| roll now plays a keyframed motion
-// (llSetKeyframedMotion): five frames over ~0.7 s that hop the die a few
-// centimeters and twist it through random orientations into the
-// face-up landing, instead of eight hard rotation snaps. showFace
-// stops any running keyframe motion first so a refresh can never fight
-// an animation, and the settle rotation is applied again after the motion
-// as a fallback if keyframed motion cannot run. on_rez also forces the
-// prim non-physical, since keyframed motion only runs on non-physical
-// prims.
-//
-// v0.2.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// v0.2.0: clickable. Touching the die sends a roll request
-// for the toucher to the board (the engine only rolls if the
-// toucher's turn is active).
-// Goes inside the "Die" object in the board root inventory. The board
-// temp-rezzes two of them (same object, rezzed twice) when the game
-// starts, with its dialog channel as the rez param.
-//
-// The die prim keeps its six pip textures on its six faces permanently;
-// a value is shown by ROTATING the prim, never by swapping textures.
-// Face axes: a completed mapping pass stores them in the object
-// description and the game-mode boot reads them (see v0.4.0 above); the
-// compiled default below is the 2026-12-10 dump (index 0 = value 1).
-// A die settles with llRotBetween(axis, <0,0,1>).
-//
-// Protocol with the board (rez param = channel), game mode:
-//   DIE|<value>: keyframed tumble, then settle that value face-up.
-//   FACE|<value>: settle instantly (board refresh after the ~60s temp
-//                 sweep; a tumble every cycle would look wrong).
-//   POOF: llDie (board removes the old set before re-rezzing).
-//   Touch: ROLLME|<toucher key> goes to the board on the rez-param
-//     channel MINUS ONE (a separate relay channel; the board's data
-//     script listens there and forwards it as EV|ROLL). The die only
-//     sends it; the engine decides whether that player may roll.
-//
-// The die flags itself temp on rez (PRIM_TEMP_ON_REZ) in game mode.
-// No `continue`, no forward references.
+// Goes in the "Die" object in the board root inventory; the board
+// temp-rezzes two with its dialog channel as rez param. A value is
+// shown by ROTATING the prim (six pip textures stay on the faces);
+// settle = llRotBetween(axis, <0,0,1>). Game mode: DIE|<v> keyframed
+// tumble (RELATIVE delta keyframes, whole 1/45 s frames >= 6/45 s),
+// FACE|<v> instant settle, POOF dies, touch relays ROLLME|<key> on
+// channel gCh-1. Hand rez (param 0) or a script reset/paste boots the
+// owner setup (state_entry fallback, on_rez sets gRez first): touch
+// menu Map Faces / Test Roll; mapping stores axes in the description
+// (dax=), tumble tuning in dphy= (hop cm,sway cm,KFM frames; /1 hop /
+// sway / frames / phy / roll / menu). KFM needs the linkset in the
+// Prim Equivalency system: kfmSetup sets root Convex, children None
+// and adds a blank specular map (materials entry), then verifies and
+// reports physics cost and shapes. No `continue`, no forward refs.
+// v0.5.4: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
@@ -570,7 +449,7 @@ handBoot() {
     kfmSetup();   // test rolls run the real KFM path
     llListen(1, "", llGetOwner(), "");
     llListen(2, "", llGetOwner(), "");   // menu dialog channel
-    llOwnerSay("Die v0.5.1 setup mode. Touch the die for the " +
+    llOwnerSay("Die v0.5.4 setup mode. Touch the die for the " +
                "owner menu: Map Faces or Test Roll. Say /1 " +
                "help for commands.");
 }

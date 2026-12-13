@@ -1,74 +1,25 @@
 // =============================================================================
-// Second Life Property Trading Board Game - Board Banker (root prim, 4th script) - v0.2.0
+// Second Life Property Trading Board Game - Board Banker (root prim, 4th script) - v0.2.1
 // =============================================================================
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.2.0: the start-order roll moves here from the engine (engine
-// v0.9.13; the v0.9.12 orderRoll pushed that script past its memory
-// edge). New ORDER on 7405: every seated player rolls two dice,
-// the highest unique sum takes the next open slot, and the players
-// tied at the top roll again. The dice tumble through the renderer
-// on 7401 (num-based, same as the engine's DICEROLL) and the
-// narration goes through the data script's SAYC relay with the
-// SAME codes the engine used (orderroll, rolls, ordertie,
-// startorder), so the chat reads identically. Reply
-// EV|ORDERED||csv|d1|d2 on 7404; the trailing dice values keep
-// the engine's "dice" mirror in step with the faces shown.
-// v0.2.0 also prices rent for the engine (rentFor, ownsFullGroup
-// and countType left that script): RENT|space|roll on 7405,
-// reply EV|RENT||amount|ownerRow on 7404 with the owner's LIST
-// INDEX and the same rent ladder (railroad 25 * 2^(count-1),
-// utility x4 / x10 with both, property price/10 per house, x25
-// hotel, x2 with the full color group). The engine charges and
-// narrates; this script only reads the deed/own/houses keys.
-// v0.1.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// The banker owns everything players ask the bank for: card draws, the
-// Status whisper, the Deeds list, the owner Dump State print, and
-// property auctions. The engine hands work over num 7405 and the banker
-// answers on num 7404 like the UI script does.
-//
-// Load split from Board Data (v0.8.7): drawing cards and printing state
-// cost memory in the UI script, and an auction needs a per-player
-// dialog loop that would bloat the engine. Decks live in the "chance"
-// and "chest" linkset keys ("text|effect,..." CSVs) exactly as Board
-// Data seeded them; the display names are kept here.
-//
-// Channels:
-//   num 7405  engine -> banker
-//       DRAW|deck|key   draw a card, whisper it, return EV|CARD
-//       STATUS|key      whisper the players and money list
-//       DEEDS|key       IM the player's deed list, reopen main window
-//       DUMP            the owner Dump State print
-//       AUCT|space      auction that space among the alive players
-//       AUCTSTOP        abort any running auction
-//       ORDER           roll for start order (reply EV|ORDERED)
-//       RENT|space|roll price the rent on that space (reply EV|RENT)
-//   num 7404  banker -> engine
-//       EV|CARD|key|effect
-//       EV|AUCW|key|space|amount   auction sold
-//       EV|AUCN||space             auction with no sale
-//       EV|ORDERED||csv|d1|d2      start order fixed, last dice shown
-//       EV|RENT||amount|ownerRow   rent price for the landing player
-//
-// Auction rules: members are the alive players (the one who passed or
-// could not pay may bid too); bids rise in L$10 steps; every prompt
-// window is 30 s and a timeout counts as a pass; members who cannot
-// afford the next bid drop out on sight; the last bidder standing wins,
-// and with no bids the space stays with the bank.
-//
-// Convention note: the "own" linkset CSV stores the engine's player
-// LIST INDEX (0, 6, 12, 18), not the CSV row number. The old Board Data
-// deedsSay compared against the row number, which missed every player
-// but the first; this version compares against row * 6.
+// Everything players ask the bank for, plus the start-order roll and
+// rent pricing (both offloaded here from the engine for memory).
+// Engine hands work over num 7405: DRAW|deck|key, STATUS|key,
+// DEEDS|key, DUMP, AUCT|space, AUCTSTOP, ORDER, RENT|space|roll.
+// Replies on num 7404: EV|CARD|key|effect, EV|AUCW|key|space|amount,
+// EV|AUCN||space, EV|ORDERED||csv|d1|d2, EV|RENT||amount|ownerRow
+// (owner = engine LIST index, 0/6/12/18). Decks live in the
+// chance/chest keys seeded by Board Data. Auction: alive players bid
+// in L$10 steps in 30 s windows, timeout = pass, last bidder wins,
+// no bids = the space stays with the bank.
+// v0.2.1: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // =============================================================================
 
-// ----- tunables ---------------------------------------------------------------
 integer BID_STEP = 10;              // auction bid increment in L$
 integer PROMPT_S = 30;              // seconds per auction prompt window
 

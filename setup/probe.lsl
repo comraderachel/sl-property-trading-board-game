@@ -1,51 +1,19 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - PROBE  v0.2.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PROBE  v0.2.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
-// v0.2.3: expected-names fix for the pink stretch, from the 2026-12-13
-// calibration pass: the art runs the pink trio CONSECUTIVELY after the
-// Cornfield corner (Perry Arcade, Clara Public Cabins, Forgotten Shack)
-// with the utility last, before Linden Bell; the utility also matches
-// the printed name "Electrical Field Stabilizer". Spaces 11-14 updated;
-// no functional changes.
-// v0.2.2: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
-// Luskwood Board instance name to the generic game name. No
-// functional changes.
-
-// Drop this in the board prim (0.6 x 0.6 x 0.01, taper 0.05). It captures the
-// click position of every space so the game engine's coordinate table can be
-// built from REAL touch data. The taper is handled automatically: touches
-// land on the actual surface.
-//
-// WHAT IT DOES NOW
-//   - Tells you which space to touch next, with the EXPECTED name for that
-//     space (the author's best reading of the board art, "??" where the art
-//     could not be read). If the board shows a different name than announced,
-//     note the space number; the author fixes the deed table from your notes.
-//   - Saves every captured point to linkset data as it goes (survives reset).
-//   - When all 40 are done, shows a MENU with Dump / Review / Restart.
-//   - Touching the board while capture is OFF also shows the menu.
-//
-// FLOW
-//   1. Position the board where the game will live, then touch it and press
-//      Start (or say /1 start).
-//   2. Touch the center of each announced space, in the order given,
-//      starting at GO and moving in token-movement order around the board.
-//   3. Miss a touch or hit the wrong spot? Undo removes the last point and
-//      re-announces it.
-//   4. At 40/40 it dumps the CAL lines automatically. Paste them to the
-//      author, plus any space numbers whose names did not match the art.
-//
-// Typed commands still work on channel 1:
-//   /1 start /1 cont /1 stop /1 undo /1 dump /1 review /1 status /1 reset
-//   /1 help /1 names   (names prints the full expected list with indices)
-//
-// LSL constraints: no ternary, no multi-variable declarations, no member
-// access on function returns, no `continue`/`break`, helpers defined before
-// first use, no reserved identifiers.
+// Drop in the board prim (0.6 x 0.6 x 0.01). Captures the click
+// position of all 40 spaces into linkset data: touch Start, then
+// touch each announced space center in order; Undo re-announces the
+// last; at 40/40 it dumps the CAL lines (or menu: Dump/Review/Restart).
+// Each announcement carries the expected deed name for that space.
+// Channel 1 commands: /1 start cont stop undo dump review status
+// reset help names.
+// v0.2.4: header notes summarized, no functional changes. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 integer CH      = 1;
@@ -217,7 +185,7 @@ default {
         gMenuCh = -((integer)llFrand(1000000.0)) - 1;
         llListen(CH, "", llGetOwner(), "");
         gMenuListen = llListen(gMenuCh, "", llGetOwner(), "");
-        llOwnerSay("Board Probe v0.2.2 ready. " + (string)gIdx +
+        llOwnerSay("Board Probe v0.2.4 ready. " + (string)gIdx +
                    "/40 points stored. Touch the board for the menu.");
     }
     on_rez(integer p) { llResetScript(); }
