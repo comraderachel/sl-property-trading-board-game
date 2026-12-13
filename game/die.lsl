@@ -1,10 +1,24 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.0
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.5.0: hand-rezzed setup menu. A die rezzed by hand (not by the
+// board) no longer drops straight into face mapping: touching it
+// opens an owner dialog with two options, Map Faces (the guided
+// mapping flow exactly as before) and Test Roll (tumble a random
+// value on every touch, the same keyframed motion the game uses).
+// The tumble's motion is owner-tunable and PERSISTS in the object
+// description as dphy=hopcm,swaycm,frames alongside dax=, so a die
+// tuned before it goes into the game keeps its physics there:
+// /1 roll [N], /1 hop <2-20 cm>, /1 sway <0-10 cm>, /1 frames
+// <6-15 KFM frames per waypoint>, /1 phy to show, /1 menu back to
+// the touch menu. Hand-rez boot now also reads dax=/dphy= and
+// applies the same KFM setup as game mode (non-physical,
+// convex-hull root, physics-less children) so test rolls animate
+// without the board.
 // v0.4.3: KFM prim equivalency setup. The 14:14 field error
 // "failed to play animation. Does your linkset exceed the complexity
 // limit for keyframing?" means the die's saved physics shape did not
@@ -83,7 +97,8 @@
 
 key     gBoard = NULL_KEY;
 integer gCh = 0;
-integer gMapper = FALSE;   // hand-rezzed: face-mapping mode, owner only
+integer gMapper = FALSE;   // hand-rezzed: owner setup mode
+integer gHandMode = 0;     // hand-rez sub-mode: 0 menu, 1 mapping, 2 test
 
 // the six canonical face axes, index 0..5: -x +x -y +y -z +z. The
 // mapper snaps every touched face normal to one of these; the object
@@ -103,25 +118,110 @@ vector  gAxis;            // its intrinsic normal
 list    gMap;             // strided: value, axis(vector), face
 integer gNext = 1;        // next pip value to capture (0 = all done)
 
+// tumble tunables: set by the owner in hand-rez test mode, persisted
+// in the object description as dphy=hopcm,swaycm,frames (defaults in
+// RAM shown here); the game-mode boot reads the description too, so a
+// die tuned before it goes into the game keeps its physics there
+float   gPhyHop    = 0.07;   // hop height, meters
+float   gPhySway    = 0.02;  // lateral wander, meters
+integer gPhyFrames  = 7;     // KFM frames per waypoint (minimum 6)
+
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
 memSay(string tag) {
     llOwnerSay("MEM die " + tag + " " + (string)llGetFreeMemory());
 }
+// KFM requirements, shared by both modes: the prim must be
+// non-physical, and keyframed motion only runs on a Prim Equivalency
+// linkset with physics weight <= 64 - the wiki-recommended setup is
+// a convex-hull root with physics-less children, which brings any
+// die object under the limit with no manual object edit
+kfmSetup() {
+    llSetStatus(STATUS_PHYSICS, FALSE);
+    llSetLinkPrimitiveParamsFast(LINK_ROOT, [
+        PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX,
+        PRIM_LINK_TARGET, LINK_ALL_CHILDREN,
+        PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
+}
 // read the face axes from the object description; returns [] when
-// absent or malformed, and the caller keeps the compiled default
+// absent or malformed, and the caller keeps the compiled default.
+// The description may hold several "xxx=" parts joined by ";"
+// (dax= from mapping, dphy= from physics tuning)
 list axesFromDesc() {
-    string d = llGetObjectDesc();
-    if (llGetSubString(d, 0, 3) != "dax=") return [];
-    if (llStringLength(d) != 10) return [];
-    list r = [];
+    list ps = llParseString2List(llGetObjectDesc(), [";"], []);
     integer i;
-    for (i = 0; i < 6; i++) {
-        integer n = (integer)llGetSubString(d, 4 + i, 4 + i);
-        if (n < 0 || n > 5) return [];
-        r += [llList2Vector(AXDEF, n)];
+    for (i = 0; i < llGetListLength(ps); i++) {
+        string p = llList2String(ps, i);
+        if (llGetSubString(p, 0, 3) == "dax=" &&
+            llStringLength(p) == 10) {
+            list r = [];
+            integer k;
+            for (k = 0; k < 6; k++) {
+                integer n = (integer)llGetSubString(p, 4 + k, 4 + k);
+                if (n < 0 || n > 5) return [];
+                r += [llList2Vector(AXDEF, n)];
+            }
+            return r;
+        }
     }
-    return r;
+    return [];
+}
+// read the tumble tunables from the object description; out-of-range
+// or malformed values keep the defaults in RAM
+phyFromDesc() {
+    list ps = llParseString2List(llGetObjectDesc(), [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(ps); i++) {
+        string p = llList2String(ps, i);
+        if (llGetSubString(p, 0, 4) == "dphy=") {
+            list f = llParseString2List(llDeleteSubString(p, 0, 4),
+                                        [","], []);
+            if (llGetListLength(f) != 3) return;
+            integer a = llList2Integer(f, 0);
+            integer b = llList2Integer(f, 1);
+            integer c = llList2Integer(f, 2);
+            if (a < 2 || a > 20) return;
+            if (b < 0 || b > 10) return;
+            if (c < 6 || c > 15) return;
+            gPhyHop = a * 0.01;
+            gPhySway = b * 0.01;
+            gPhyFrames = c;
+            return;
+        }
+    }
+}
+// rebuild the object description with `part` replacing any existing
+// part that carries the same "xxx=" prefix; other parts survive, so
+// a remap never wipes the tuned physics and vice versa
+setDescPart(string part) {
+    integer eq = llSubStringIndex(part, "=");
+    string pre = llGetSubString(part, 0, eq);
+    list out = [];
+    list ps = llParseString2List(llGetObjectDesc(), [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(ps); i++) {
+        string p = llList2String(ps, i);
+        if (p != "" && llGetSubString(p, 0, eq) != pre) out += [p];
+    }
+    out += [part];
+    llSetObjectDesc(llDumpList2String(out, ";"));
+}
+// store the current tunables in the description
+writePhy() {
+    integer hc = (integer)llRound(gPhyHop * 100.0);
+    integer sc = (integer)llRound(gPhySway * 100.0);
+    setDescPart("dphy=" + (string)hc + "," + (string)sc + "," +
+                (string)gPhyFrames);
+}
+// show the current tunables
+printPhy() {
+    integer hc = (integer)llRound(gPhyHop * 100.0);
+    integer sc = (integer)llRound(gPhySway * 100.0);
+    llOwnerSay("Physics: hop " + (string)hc + " cm, sway " + (string)sc +
+               " cm, " + (string)gPhyFrames + " KFM frames per " +
+               "waypoint (" + (string)(5.0 * gPhyFrames / 45.0) +
+               " s of motion). Stored in the description; game dice " +
+               "use it too.");
 }
 // a small random orientation, used by the tumble keyframes
 rotation randRot() {
@@ -151,16 +251,17 @@ tumble(integer v) {
     rotation r0 = llGetRot();
     rotation settle = llRotBetween(llList2Vector(gDieAxes, v - 1),
                                     <0.0, 0.0, 1.0>);
-    float hop = 0.05 + llFrand(0.04);
+    // owner-tunable motion (defaults or the description's dphy=)
+    float hop = gPhyHop * (0.75 + llFrand(0.5));
     // hop waypoints (region-absolute, used only to build the deltas)
-    vector p1 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
-                        hop * 0.6>;
-    vector p2 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
-                        hop>;
-    vector p3 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
-                        hop * 0.3>;
-    vector p4 = home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02,
-                        hop * 0.1>;
+    vector p1 = home + <llFrand(2.0 * gPhySway) - gPhySway,
+                        llFrand(2.0 * gPhySway) - gPhySway, hop * 0.6>;
+    vector p2 = home + <llFrand(2.0 * gPhySway) - gPhySway,
+                        llFrand(2.0 * gPhySway) - gPhySway, hop>;
+    vector p3 = home + <llFrand(2.0 * gPhySway) - gPhySway,
+                        llFrand(2.0 * gPhySway) - gPhySway, hop * 0.3>;
+    vector p4 = home + <llFrand(2.0 * gPhySway) - gPhySway,
+                        llFrand(2.0 * gPhySway) - gPhySway, hop * 0.1>;
     // random tumble twists; the final delta is computed so the chain
     // r0*r1*r2*r3*r4*r5 ends exactly on the settle rotation
     rotation r1 = randRot();
@@ -168,13 +269,12 @@ tumble(integer v) {
     rotation r3 = randRot();
     rotation r4 = randRot();
     rotation r5 = (ZERO_ROTATION / (r0 * r1 * r2 * r3 * r4)) * settle;
-    // durations are whole KFM frames (multiples of 1/45 s) and never
-    // below the 6/45 s practical minimum
-    float t1 = 7.0 / 45.0;
-    float t2 = 7.0 / 45.0;
-    float t3 = 7.0 / 45.0;
-    float t4 = 6.0 / 45.0;
-    float t5 = 6.0 / 45.0;
+    // durations are whole KFM frames (multiples of 1/45 s), never
+    // below the 6/45 s practical minimum; the frame count is the
+    // owner-tunable gPhyFrames (dphy= in the description)
+    float tf = gPhyFrames / 45.0;
+    float t1 = tf; float t2 = tf; float t3 = tf;
+    float t4 = tf; float t5 = tf;
     llSetKeyframedMotion([
         p1 - home, r1, t1,
         p2 - p1, r2, t2,
@@ -185,7 +285,7 @@ tumble(integer v) {
     // keyframed motion runs on its own; hold still until it lands,
     // then pin the face exactly (also the fallback path if the motion
     // could not run at all)
-    llSleep(0.85);
+    llSleep(5.0 * tf + 0.15);
     showFace(v);
     memSay("roll");
 }
@@ -274,7 +374,7 @@ writeDesc() {
         }
         enc += (string)n;
     }
-    llSetObjectDesc(enc);
+    setDescPart(enc);   // preserves any dphy= physics part
     memSay("mapped");
 }
 dumpMap() {
@@ -301,10 +401,13 @@ dumpMap() {
                "board dice use this mapping automatically.");
 }
 printHelp() {
-    llOwnerSay("Guided: touch the face it asks for; it assigns and saves " +
-               "each one. Commands: /1 undo, /1 next, /1 set N (manual " +
-               "override after a touch), /1 list, /1 test N, /1 dump, " +
-               "/1 reset, /1 help.");
+    llOwnerSay("Touch the die for the owner menu (Map Faces / Test " +
+               "Roll). Mapping: touch the face it asks for; it assigns " +
+               "and saves each one. Commands: /1 menu, /1 roll [N], /1 " +
+               "undo, /1 next, /1 set N (manual override after a " +
+               "touch), /1 list, /1 test N, /1 dump, /1 reset, /1 " +
+               "hop <2-20 cm>, /1 sway <0-10 cm>, /1 frames <6-15>, " +
+               "/1 phy, /1 help.");
 }
 announceNext() {
     if (gNext == 0) return;
@@ -358,40 +461,57 @@ default {
     // game mode and mapper mode branch on the rez parameter
     on_rez(integer param) {
         if (param == 0) {
-            // hand-rezzed: mapper mode for the owner. No temp flag: a
-            // mapping session can outlast the ~60 s temp sweep
+            // hand-rezzed: owner setup mode. No temp flag: a setup
+            // session can outlast the ~60 s temp sweep
             gMapper = TRUE;
+            gHandMode = 0;
             gBoard = NULL_KEY;
             loadMap();
             gNext = nextValue();
+            list ax = axesFromDesc();
+            if (llGetListLength(ax) == 6) gDieAxes = ax;
+            phyFromDesc();
+            kfmSetup();   // test rolls run the real KFM path
             llListen(1, "", llGetOwner(), "");
-            llOwnerSay("Die v0.4.0 mapper mode. Touch the six pip faces " +
-                       "in the order asked. Say /1 help for commands.");
-            announceNext();
+            llListen(2, "", llGetOwner(), "");   // menu dialog channel
+            llOwnerSay("Die v0.5.0 setup mode. Touch the die for the " +
+                       "owner menu: Map Faces or Test Roll. Say /1 " +
+                       "help for commands.");
             return;
         }
         gCh = param;
-        // a mapped die carries its axes in the description: prefer
-        // them over the compiled default
+        // a mapped die carries its axes AND tuned physics in the
+        // description: prefer them over the compiled defaults
         list ax = axesFromDesc();
         if (llGetListLength(ax) == 6) gDieAxes = ax;
+        phyFromDesc();
         llSetPrimitiveParams([PRIM_TEMP_ON_REZ, TRUE]);
-        // keyframed motion only runs on non-physical prims; a die
-        // object saved physical would fall and refuse to animate
-        llSetStatus(STATUS_PHYSICS, FALSE);
-        // keyframed motion also requires a Prim Equivalency linkset
-        // with physics weight <= 64; the wiki-recommended setup is a
-        // convex-hull root and physics-less children, so whatever the
-        // Die object was saved as comes under the limit automatically
-        llSetLinkPrimitiveParamsFast(LINK_ROOT, [
-            PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX,
-            PRIM_LINK_TARGET, LINK_ALL_CHILDREN,
-            PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
+        kfmSetup();
         llListen(gCh, "", NULL_KEY, "");
         memSay("rez");
     }
     listen(integer ch, string name, key id, string msg) {
         if (gMapper) {
+            // menu dialog channel (llDialog buttons from the menu)
+            if (ch == 2) {
+                if (msg == "Map Faces") {
+                    gHandMode = 1;
+                    llOwnerSay("Mapping: touch the six pip faces in " +
+                               "the order asked. /1 menu returns to " +
+                               "the owner menu.");
+                    announceNext();
+                } else if (msg == "Test Roll") {
+                    gHandMode = 2;
+                    printPhy();
+                    llOwnerSay("Test mode: touch the die to roll it. " +
+                               "Tune with /1 hop <2-20>, /1 sway " +
+                               "<0-10>, /1 frames <6-15> (cm and KFM " +
+                               "frames), /1 phy to show, /1 menu to " +
+                               "return.");
+                    tumble(1 + (integer)llFrand(6.0));
+                }
+                return;
+            }
             // owner command channel (listen id is the owner already)
             if (msg == "help") { printHelp(); return; }
             if (msg == "list") { printMap(); return; }
@@ -431,6 +551,54 @@ default {
                            "Say /1 test <1-6> again to try another.");
                 return;
             }
+            if (msg == "menu") {
+                gHandMode = 0;
+                llDialog(llGetOwner(),
+                    "Die setup: map the pip faces, or test the roll " +
+                    "and tune its motion before it goes in the game.",
+                    ["Map Faces", "Test Roll"], 2);
+                return;
+            }
+            if (llSubStringIndex(msg, "roll") == 0) {
+                integer rv = (integer)llDeleteSubString(msg, 0, 3);
+                if (rv < 1 || rv > 6) rv = 1 + (integer)llFrand(6.0);
+                tumble(rv);
+                return;
+            }
+            if (llSubStringIndex(msg, "hop ") == 0) {
+                integer hc = (integer)llDeleteSubString(msg, 0, 3);
+                if (hc < 2 || hc > 20) {
+                    llOwnerSay("Hop must be 2-20 cm.");
+                    return;
+                }
+                gPhyHop = hc * 0.01;
+                writePhy();
+                printPhy();
+                return;
+            }
+            if (llSubStringIndex(msg, "sway ") == 0) {
+                integer sc = (integer)llDeleteSubString(msg, 0, 4);
+                if (sc < 0 || sc > 10) {
+                    llOwnerSay("Sway must be 0-10 cm.");
+                    return;
+                }
+                gPhySway = sc * 0.01;
+                writePhy();
+                printPhy();
+                return;
+            }
+            if (llSubStringIndex(msg, "frames ") == 0) {
+                integer fc = (integer)llDeleteSubString(msg, 0, 6);
+                if (fc < 6 || fc > 15) {
+                    llOwnerSay("Frames must be 6-15.");
+                    return;
+                }
+                gPhyFrames = fc;
+                writePhy();
+                printPhy();
+                return;
+            }
+            if (msg == "phy") { printPhy(); return; }
             if (msg == "dump") { dumpMap(); return; }
             llOwnerSay("Unknown command. Say /1 help.");
             return;
@@ -448,10 +616,24 @@ default {
     }
     touch_start(integer n) {
         if (gMapper) {
-            // mapper capture: the touched face's intrinsic normal
             integer i;
             for (i = 0; i < n; i++) {
                 if (llDetectedKey(i) != llGetOwner()) return;
+                if (gHandMode == 0) {
+                    // owner setup menu
+                    llDialog(llGetOwner(),
+                        "Die setup: map the pip faces, or test the " +
+                        "roll and tune its motion before it goes in " +
+                        "the game.",
+                        ["Map Faces", "Test Roll"], 2);
+                    return;
+                }
+                if (gHandMode == 2) {
+                    // test mode: every touch rolls the die
+                    tumble(1 + (integer)llFrand(6.0));
+                    return;
+                }
+                // mapping capture: the touched face's intrinsic normal
                 vector tp = llDetectedTouchPos(i);
                 if (tp == ZERO_VECTOR) {
                     llOwnerSay("Touch position unavailable. Click action must be Touch.");
