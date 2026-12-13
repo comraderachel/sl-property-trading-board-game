@@ -1,10 +1,22 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.1
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.5.1: touch-dead-after-reset fix. Every boot path lived in
+// on_rez, which never fires on a manual script reset or an
+// in-place script paste: the die compiled, showed Running, and
+// ignored every touch (gMapper stayed FALSE and gBoard NULL_KEY,
+// so touch_start returned silently, with no listens either). A
+// state_entry fallback now boots owner setup mode whenever the
+// script starts without a rez; on_rez sets gRez first and runs
+// before state_entry on a true rez, so a normal hand rez or
+// board rez boots exactly as before. A board die whose script
+// was reset mid-game also lands in setup mode: it is inert to
+// the game until the board sweeps and re-rezzes it, which is
+// safer than silently losing the relay channel.
 // v0.5.0: hand-rezzed setup menu. A die rezzed by hand (not by the
 // board) no longer drops straight into face mapping: touching it
 // opens an owner dialog with two options, Map Faces (the guided
@@ -99,6 +111,7 @@ key     gBoard = NULL_KEY;
 integer gCh = 0;
 integer gMapper = FALSE;   // hand-rezzed: owner setup mode
 integer gHandMode = 0;     // hand-rez sub-mode: 0 menu, 1 mapping, 2 test
+integer gRez = 0;          // on_rez ran this boot (before state_entry)
 
 // the six canonical face axes, index 0..5: -x +x -y +y -z +z. The
 // mapper snaps every touched face normal to one of these; the object
@@ -457,26 +470,47 @@ assignValue(integer val) {
     } else announceNext();
 }
 
+// the owner setup boot: shared by the hand-rez branch of on_rez
+// and the state_entry fallback (v0.5.1). A script reset or an
+// in-place paste never fires on_rez, and before v0.5.1 that left
+// the die compiled, Running, and touch-dead
+handBoot() {
+    gMapper = TRUE;
+    gHandMode = 0;
+    gBoard = NULL_KEY;
+    loadMap();
+    gNext = nextValue();
+    list ax = axesFromDesc();
+    if (llGetListLength(ax) == 6) gDieAxes = ax;
+    phyFromDesc();
+    kfmSetup();   // test rolls run the real KFM path
+    llListen(1, "", llGetOwner(), "");
+    llListen(2, "", llGetOwner(), "");   // menu dialog channel
+    llOwnerSay("Die v0.5.1 setup mode. Touch the die for the " +
+               "owner menu: Map Faces or Test Roll. Say /1 " +
+               "help for commands.");
+}
+
 default {
     // game mode and mapper mode branch on the rez parameter
+    // on_rez runs before state_entry on a true rez, so state_entry
+    // can tell a fresh rez from a mid-life reset or a paste
+    state_entry() {
+        if (gRez) return;   // a fresh rez: on_rez already booted
+        // reset or in-place paste: owner setup mode is the safe
+        // default. A BOARD die reset mid-game also lands here;
+        // sweep it and let the board re-rez for the game
+        handBoot();
+        llOwnerSay("Script started without a rez (reset or paste), " +
+                   "so setup mode it is. If this die belongs to a " +
+                   "board game, re-rez it for game mode.");
+    }
     on_rez(integer param) {
+        gRez = 1;
         if (param == 0) {
             // hand-rezzed: owner setup mode. No temp flag: a setup
             // session can outlast the ~60 s temp sweep
-            gMapper = TRUE;
-            gHandMode = 0;
-            gBoard = NULL_KEY;
-            loadMap();
-            gNext = nextValue();
-            list ax = axesFromDesc();
-            if (llGetListLength(ax) == 6) gDieAxes = ax;
-            phyFromDesc();
-            kfmSetup();   // test rolls run the real KFM path
-            llListen(1, "", llGetOwner(), "");
-            llListen(2, "", llGetOwner(), "");   // menu dialog channel
-            llOwnerSay("Die v0.5.0 setup mode. Touch the die for the " +
-                       "owner menu: Map Faces or Test Roll. Say /1 " +
-                       "help for commands.");
+            handBoot();
             return;
         }
         gCh = param;
