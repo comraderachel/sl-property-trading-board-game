@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.14
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.15
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -21,8 +21,12 @@
 // DEEDS/DUMP/AUCT/AUCTSTOP/ORDER/RENT). Deck prims are the two child
 // prims named *Fate* / *Fund*; Die/Pebble/Marker objects temp-rez
 // from the root inventory. No `continue`, no forward references.
-// v0.9.14: header notes summarized, no functional changes. Full
-// changelog: repo commit history and the project canvas.
+// v0.9.15: banker detection is name-tolerant (any script with
+// "banker" in its inventory name counts), so a renamed Board Banker
+// script is still found; BUY and AUCW now syncR() so the renderer
+// re-reads the own key and owner bars appear on purchase. v0.9.14:
+// header notes summarized, no functional changes. Full changelog:
+// repo commit history and the project canvas.
 // ============================================================================
 
 integer MIN_PLAYERS   = 2;
@@ -150,6 +154,18 @@ loadState() {
 
 // ---------- small helpers (defined before first use) ------------------------
 integer playerCount() { return llGetListLength(gPlayers) / 6; }
+// any script whose inventory name contains "banker" counts as the
+// banker, so a renamed copy still works
+integer hasBanker() {
+    integer n = llGetInventoryNumber(INVENTORY_SCRIPT);
+    integer i;
+    for (i = 0; i < n; i++) {
+        if (llSubStringIndex(llToLower(llGetInventoryName(INVENTORY_SCRIPT, i)),
+                            "banker") >= 0)
+            return TRUE;
+    }
+    return FALSE;
+}
 
 integer findPlayer(key id) {
     integer i;
@@ -401,8 +417,7 @@ dropPlayer(integer pRow, string code) {
 startAuction(integer space) {
     // the banker script runs the auction; without it (or with nobody
     // to bid against) the turn just ends
-    if (llGetInventoryType("Board Banker") != INVENTORY_SCRIPT ||
-        aliveCount() <= 1) {
+    if (!hasBanker() || aliveCount() <= 1) {
         endTurn();
         return;
     }
@@ -595,7 +610,7 @@ startGame() {
     llLinksetDataWrite("ingame", "1");
     sayC("begins", (string)START_MONEY);
     saveState();   // the banker reads the names from the players key
-    if (llGetInventoryType("Board Banker") != INVENTORY_SCRIPT)
+    if (!hasBanker())
         applyOrder(seatCsv());
     else sendB("ORDER");
 }
@@ -683,6 +698,7 @@ uEvent(key id, string sem, string arg) {
             gOwnership += [aSpace, aRow];
             sayC("aucbuys", llList2String(gPlayers, aRow+1) + "|" +
                  deedName(aSpace) + "|" + (string)aAmt);
+            syncR();   // persist own + re-render so the owner bar appears
         } else sayC("aucnone", deedName(aSpace));
         endTurn();
         return;
@@ -728,6 +744,7 @@ uEvent(key id, string sem, string arg) {
             gOwnership += [space, pRow];
             sayC("buys", llList2String(gPlayers, pRow+1) + "|" +
                  deedName(space));
+            syncR();   // persist own + re-render so the owner bar appears
             endTurn();
         } else { tellC(id, "cantafford", ""); endTurn(); }
     }

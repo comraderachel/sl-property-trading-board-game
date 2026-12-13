@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,7 +15,10 @@
 // RELOAD, CALSHOW. Boot asks the engine on num 7402 (RQ) for a
 // re-render. The Die/Pebble/Marker objects take DIE| FACE| MOVE|
 // COLOR| POOF on the board dialog channel.
-// v0.4.2: owner bars - one temp "Owner Bar" object per owned space,
+// v0.4.3: the Owner Bar object is found by a tolerant name match (any
+// inventory object containing "ownerbar", ignoring case and spaces),
+// so a renamed copy still rezzes. v0.4.2: owner bars - one temp
+// "Owner Bar" object per owned space,
 // rezzed under the price (BAR_OFF) and tinted with the owner's seat
 // color, rendered state-driven from the "own" linkset key. v0.4.1:
 // renderAll re-sends the seat COLOR| with every MOVE| (bind-time
@@ -229,6 +232,19 @@ renderMarkersFrom(string csv) {
         }
     }
 }
+// find the owner-bar object by a tolerant name match: any inventory
+// object whose name contains "ownerbar" ignoring case and spaces
+string ownerBarName() {
+    integer n = llGetInventoryNumber(INVENTORY_OBJECT);
+    integer i;
+    for (i = 0; i < n; i++) {
+        string nm = llGetInventoryName(INVENTORY_OBJECT, i);
+        string flat = llReplaceSubString(llToLower(nm), " ", "", 0, -1);
+        if (llSubStringIndex(flat, "ownerbar") >= 0)
+            return nm;
+    }
+    return "";
+}
 // owner bars: one per owned space from the "own" pair key
 // (space,flatRow); the bar is tinted with the owner's seat color
 renderBarsFrom(string csv) {
@@ -237,7 +253,8 @@ renderBarsFrom(string csv) {
         sendO(llList2Key(gBarKeys, i), "POOF");
     gBarKeys = [];
     gBarCsv = csv;
-    if (llGetInventoryType("Owner Bar") != INVENTORY_OBJECT) return;
+    string bar = ownerBarName();
+    if (bar == "") return;
     list h = llParseString2List(csv, [","], []);
     integer i2;
     for (i2 = 0; i2 + 1 < llGetListLength(h); i2 += 2) {
@@ -247,7 +264,7 @@ renderBarsFrom(string csv) {
         vector pos = spacePos(space, 0) + BAR_OFF;
         gRezPos += [pos];
         pos.z += gBarDz;
-        llRezObject("Owner Bar", pos, ZERO_VECTOR,
+        llRezObject(bar, pos, ZERO_VECTOR,
                     llGetRootRotation(), gDialogCh);
     }
 }

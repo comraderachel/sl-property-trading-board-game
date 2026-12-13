@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.5
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.6
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,10 +15,12 @@
 // pending-card interaction (CARDW/TICK on 7403, answers EV|CARD or
 // EV|TIMEOUT on 7404); owns the deck prims. Channels: 7401 -> renderer,
 // 7403 -> data, 7404 -> engine, 7405 engine -> banker.
-// v0.9.5: buy window's second button relabeled Pass -> Auction (it
-// starts an auction). v0.9.4: showWin rate-limits llDialog to one
-// window per avatar per 3 s. Full changelog: repo commit history
-// and the project canvas.
+// v0.9.6: banker detection is name-tolerant (any script with
+// "banker" in its inventory name counts), so a renamed Board Banker
+// script still receives DRAW. v0.9.5: buy window's second button
+// relabeled Pass -> Auction (it starts an auction). v0.9.4: showWin
+// rate-limits llDialog to one window per avatar per 3 s. Full
+// changelog: repo commit history and the project canvas.
 // ============================================================================
 
 string  NOTE = "Board Data";   // notecard name in the root inventory
@@ -379,6 +381,18 @@ string curName() {
         llParseString2List(gPlCsv, [";"], []), gCur / 6), [","], []);
     return llList2String(r, 1);
 }
+// any script whose inventory name contains "banker" counts as the
+// banker, so a renamed copy still works
+integer hasBanker() {
+    integer n = llGetInventoryNumber(INVENTORY_SCRIPT);
+    integer i;
+    for (i = 0; i < n; i++) {
+        if (llSubStringIndex(llToLower(llGetInventoryName(INVENTORY_SCRIPT, i)),
+                            "banker") >= 0)
+            return TRUE;
+    }
+    return FALSE;
+}
 // hand the pending draw to the banker, or skip the card when the
 // banker is absent (the empty effect ends the turn in the engine)
 drawCard() {
@@ -386,7 +400,7 @@ drawCard() {
     integer deck = gCardWait;
     gCardWait = 0; gCardPid = NULL_KEY;
     llWhisper(0, txt("draws", plField(who, 1) + "|" + deckKeyOf(deck)));
-    if (llGetInventoryType("Board Banker") == INVENTORY_SCRIPT)
+    if (hasBanker())
         llMessageLinked(LINK_THIS, 7405,
                         "DRAW|" + deckKeyOf(deck) + "|" + (string)who, "");
     else {
