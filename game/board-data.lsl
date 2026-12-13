@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -9,6 +9,9 @@
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
 
+// v0.9.2: three new narration codes for the engine's start-order
+// roll (engine v0.9.12): orderroll (no args), ordertie
+// (args count|score) and startorder (args comma-joined names).
 // v0.9.1: seatcolor is a public whisper ("<name> has the X
 // pebble.", args name|index) instead of a private IM.
 // v0.9.0: takes over the pending-card interaction from the engine
@@ -371,6 +374,12 @@ string txt(string code, string args) {
     if (code == "cleared") return "Game state cleared. Resetting script.";
     if (code == "freemem") return "Free script memory: " + a0 + " bytes.";
     if (code == "dicetest") return "Dice test: " + a0 + " + " + a1;
+    if (code == "orderroll")
+        return "Rolling for start order: everyone rolls two dice, " +
+               "highest roll goes first.";
+    if (code == "ordertie")
+        return a0 + " players tied at " + a1 + "; they roll again.";
+    if (code == "startorder") return "Start order: " + a0 + ".";
     if (code == "nogame") return "No game running.";
     if (code == "notturn") return "It is not your turn.";
     if (code == "buys") return a0 + " buys " + a1 + "!";

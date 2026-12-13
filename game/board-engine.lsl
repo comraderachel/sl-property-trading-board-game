@@ -1,10 +1,19 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.11
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.12
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.9.12: start order by dice roll. startGame runs orderRoll():
+// every seated player rolls two dice (narrated, the board dice
+// tumble), the highest unique sum takes the next turn slot, and
+// the players tied at the top roll again until the order is
+// unique. The order lives in gOrder (linkset key "order", saved
+// with the rest of the state; loadState rebuilds seat order when
+// the key is missing) and endTurn walks it instead of plain
+// seat order. Pebble colors stay bound to the seat the player
+// took at join.
 // v0.9.11: the seat-color line at join is a public whisper now
 // ("<name> has the X pebble."), not a private IM to the joiner.
 // v0.9.10: second boot-fit cut, structural. The pending-card
@@ -192,6 +201,7 @@ list   gOwnership;    // spaceIdx|playerRow pairs
 list   gHouses;        // spaceIdx|count pairs
 integer gDie1 = -1; integer gDie2 = -1;  // last dice VALUES (objects: renderer)
 integer gDoublesCount = 0;
+list   gOrder;        // seat numbers in turn order, set by orderRoll
 
 // card draws: the data script owns the whole pending-card
 // interaction since v0.9.10 (deck routing, gates, the timeout draw);
@@ -238,6 +248,7 @@ saveState() {
     llLinksetDataWrite("own", csvPairs(gOwnership));
     llLinksetDataWrite("houses", csvPairs(gHouses));
     llLinksetDataWrite("dice", (string)gDie1 + "," + (string)gDie2);
+    llLinksetDataWrite("order", llDumpList2String(gOrder, ","));
 }
 loadState() {
     gPlayers = []; gOwnership = []; gHouses = [];
@@ -262,6 +273,14 @@ loadState() {
     list dv = llParseString2List(llLinksetDataRead("dice"), [","], []);
     gDie1 = llList2Integer(dv, 0);
     gDie2 = llList2Integer(dv, 1);
+    gOrder = [];
+    list ov = llParseString2List(llLinksetDataRead("order"), [","], []);
+    for (i = 0; i < llGetListLength(ov); i++)
+        gOrder += [(integer)llList2String(ov, i)];
+    if (llGetListLength(gOrder) != llGetListLength(gPlayers) / 6) {
+        gOrder = [];   // no order yet or stale: fall back to seat order
+        for (i = 0; i < llGetListLength(gPlayers) / 6; i++) gOrder += [i];
+    }
 }
 
 // ---------- small helpers (defined before first use) ------------------------
@@ -476,10 +495,14 @@ endTurn() {
     integer jailLeft = llList2Integer(gPlayers, pRow+4);
     if (jailLeft > 0)
         gPlayers = llListReplaceList(gPlayers, [jailLeft - 1], pRow+4, pRow+4);
+    // v0.9.12: the turn advances in gOrder (the start-roll order),
+    // not plain seat order; loadState and orderRoll always fill it
+    integer oi = llListFindList(gOrder, [gCur / 6]);
     integer tries = 0;
     do {
-        gCur += 6;
-        if (gCur >= llGetListLength(gPlayers)) gCur = 0;
+        oi++;
+        if (oi >= llGetListLength(gOrder)) oi = 0;
+        gCur = llList2Integer(gOrder, oi) * 6;
         tries++;
     } while (llList2Integer(gPlayers, gCur+5) == 0 && tries <= playerCount());
     gDoublesCount = 0;
@@ -492,6 +515,7 @@ clearKeys() {
     llLinksetDataDelete("players"); llLinksetDataDelete("own");
     llLinksetDataDelete("houses"); llLinksetDataDelete("ingame");
     llLinksetDataDelete("cur"); llLinksetDataDelete("dice");
+    llLinksetDataDelete("order");
 }
 
 endGame() {
@@ -704,7 +728,62 @@ buildHouse(integer pRow, integer space) {
     syncR();
 }
 
-// start the game: rez one token per seated player, first player's turn
+// roll for start order (v0.9.12). Every player rolls two dice
+// (narrated, the board dice tumble), the highest unique sum takes
+// the next open slot, and the players tied at the top roll again.
+// An unrolled seat carries score 0; a real roll is always 2-12, so
+// 0 safely means "roll me". Each roll sleeps 1.2 s so the dice
+// finish tumbling; the engine queues touches during that time.
+orderRoll() {
+    integer n = playerCount();
+    list pool = []; list scores = []; list names = [];
+    integer i; integer j; integer seat; integer top; integer p;
+    for (i = 0; i < n; i++) { pool += [i]; scores += [0]; }
+    sayC("orderroll", "");
+    while (llGetListLength(pool) > 0) {
+        for (j = 0; j < llGetListLength(pool); j++) {
+            seat = llList2Integer(pool, j);
+            if (llList2Integer(scores, seat) == 0) {
+                integer d1 = 1 + (integer)llFrand(6.0);
+                integer d2 = 1 + (integer)llFrand(6.0);
+                scores = llListReplaceList(scores, [d1 + d2], seat, seat);
+                gDie1 = d1; gDie2 = d2;
+                sendR("DICEROLL|" + (string)d1 + "|" + (string)d2);
+                sayC("rolls", llList2String(gPlayers, seat*6+1) + "|" +
+                     (string)d1 + "|" + (string)d2);
+                llSleep(1.2);
+            }
+        }
+        top = 0;
+        for (j = 0; j < llGetListLength(pool); j++) {
+            integer s = llList2Integer(scores, llList2Integer(pool, j));
+            if (s > top) top = s;
+        }
+        list tied = [];
+        for (j = 0; j < llGetListLength(pool); j++) {
+            seat = llList2Integer(pool, j);
+            if (llList2Integer(scores, seat) == top) tied += [seat];
+        }
+        if (llGetListLength(tied) == 1) {
+            seat = llList2Integer(tied, 0);
+            gOrder += [seat];
+            names += [llList2String(gPlayers, seat*6+1)];
+            p = llListFindList(pool, [seat]);
+            pool = llDeleteSubList(pool, p, p);
+        } else {
+            sayC("ordertie", (string)llGetListLength(tied) + "|" +
+                 (string)top);
+            for (j = 0; j < llGetListLength(tied); j++) {
+                seat = llList2Integer(tied, j);
+                scores = llListReplaceList(scores, [0], seat, seat);
+            }
+        }
+    }
+    sayC("startorder", llDumpList2String(names, ", "));
+    memSay("order");
+}
+
+// start the game: roll for start order, then the winner's turn
 startGame() {
     if (gInGame) return;   // a stale Start press cannot re-init a game
     if (playerCount() < MIN_PLAYERS) {
@@ -714,8 +793,10 @@ startGame() {
     gInGame = TRUE;
     llLinksetDataWrite("ingame", "1");
     sayC("begins", (string)START_MONEY);
+    orderRoll();   // fills gOrder and narrates the rolls
+    saveState();   // persist the order next to the ingame flag
     resendRenders();   // renderer re-reads state and rezzes pebbles
-    gCur = 0;
+    gCur = llList2Integer(gOrder, 0) * 6;
     beginTurn();
 }
 
