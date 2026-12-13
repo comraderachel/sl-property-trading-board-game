@@ -11,28 +11,28 @@
 // settle = llRotBetween(axis, <0,0,1>). Game mode: DIE|<v> keyframed
 // tumble (RELATIVE delta keyframes, whole 1/45 s frames >= 6/45 s),
 // FACE|<v> instant settle, POOF dies, touch relays ROLLME|<key> on
-// channel gCh-1. Hand rez (start param 0) or a script reset/paste
-// boots the owner setup (state_entry reads llGetStartParameter): touch
+// channel gCh-1. Hand rez (param 0) or a script reset/paste boots the
+// owner setup (state_entry fallback, on_rez sets gRez first): touch
 // menu Map Faces / Test Roll; mapping stores axes in the description
 // (dax=), tumble tuning in dphy= (hop cm,sway cm,KFM frames; /1 hop /
 // sway / frames / phy / roll / menu). KFM needs the linkset in the
 // Prim Equivalency system: kfmSetup sets root Convex, children None
 // and adds a blank specular map (materials entry), then verifies and
 // reports physics cost and shapes. No `continue`, no forward refs.
-// v0.5.7: mode is decided in state_entry from llGetStartParameter(),
-// because the wiki states state_entry runs BEFORE on_rez on a fresh
-// rez, so the old gRez flag was always still 0 there and every
-// board-rezzed die booted into mapper mode (owner menu on touch,
-// "Unknown command" for every DIE|). on_rez removed entirely.
-// v0.5.6: board commands accepted from any speaker on the channel,
-// gBoard learned only from objects. v0.5.5: MOVE| re-seat at bind,
-// menu dialog rate-limited. Full changelog: repo history + canvas.
+// v0.5.7: state_entry runs BEFORE on_rez on a fresh rez (wiki-verified),
+// so the old gRez check hand-booted every temp-rezzed game die into
+// mapper mode; the reset/paste decision now waits on a short timer
+// and on_rez sets gMapper = FALSE explicitly. v0.5.6: game-mode listen
+// no longer binds gBoard to the first speaker; board commands are
+// accepted from any speaker. v0.5.5: MOVE|<pos> re-seat at bind.
+// Full changelog: repo commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
 integer gCh = 0;
 integer gMapper = FALSE;   // hand-rezzed: owner setup mode
 integer gHandMode = 0;     // hand-rez sub-mode: 0 menu, 1 mapping, 2 test
+integer gRez = 0;          // on_rez ran this boot (after state_entry)
 integer gMenuT = 0;        // last owner-menu dialog time (throttle guard)
 
 // the six canonical face axes, index 0..5: -x +x -y +y -z +z. The
@@ -439,25 +439,10 @@ assignValue(integer val) {
     } else announceNext();
 }
 
-// the board-game boot (v0.5.7): the mode comes from
-// llGetStartParameter() in state_entry, never from on_rez
-gameBoot(integer param) {
-    gMapper = FALSE;
-    gHandMode = 0;
-    gCh = param;
-    // a mapped die carries its axes AND tuned physics in the
-    // description: prefer them over the compiled defaults
-    list ax = axesFromDesc();
-    if (llGetListLength(ax) == 6) gDieAxes = ax;
-    phyFromDesc();
-    llSetPrimitiveParams([PRIM_TEMP_ON_REZ, TRUE]);
-    kfmSetup();
-    llListen(gCh, "", NULL_KEY, "");
-    memSay("rez");
-}
-// the owner setup boot for a hand rez (start param 0) or a script
-// reset / in-place paste mid-life (v0.5.1 made the die touch-dead
-// without this fallback)
+// the owner setup boot: shared by the hand-rez branch of on_rez
+// and the state_entry fallback (v0.5.1). A script reset or an
+// in-place paste never fires on_rez, and before v0.5.1 that left
+// the die compiled, Running, and touch-dead
 handBoot() {
     gMapper = TRUE;
     gHandMode = 0;
@@ -476,22 +461,45 @@ handBoot() {
 }
 
 default {
-    // v0.5.7: the wiki states state_entry runs BEFORE on_rez on a
-    // fresh rez, so the old gRez flag was always still 0 here and
-    // every board-rezzed die booted into mapper mode. Decide the
-    // mode here from llGetStartParameter(): it carries the rez param
-    // on a true rez and reads 0 after a reset or an in-place paste.
-    // No on_rez handler is needed at all.
+    // game mode and mapper mode branch on the rez parameter; on a
+    // true rez state_entry runs first (v0.5.7: timer defers the
+    // reset/paste decision), then on_rez boots the real mode
     state_entry() {
-        integer p = llGetStartParameter();
-        if (p != 0) {
-            gameBoot(p);
-            return;
-        }
+        // wiki (on_rez): state_entry runs BEFORE on_rez on a fresh
+        // rez, so gRez is still 0 here; defer the reset/paste
+        // decision to a short timer and let on_rez boot a real rez
+        llSetTimerEvent(0.2);
+    }
+    timer() {
+        llSetTimerEvent(0.0);
+        if (gRez) return;   // a real rez: on_rez already booted us
+        // reset or in-place paste: owner setup mode is the safe
+        // default. A BOARD die reset mid-game also lands here;
+        // sweep it and let the board re-rez for the game
         handBoot();
         llOwnerSay("Script started without a rez (reset or paste), " +
                    "so setup mode it is. If this die belongs to a " +
                    "board game, re-rez it for game mode.");
+    }
+    on_rez(integer param) {
+        gRez = 1;
+        if (param == 0) {
+            // hand-rezzed: owner setup mode. No temp flag: a setup
+            // session can outlast the ~60 s temp sweep
+            handBoot();
+            return;
+        }
+        gMapper = FALSE;   // never stay in mapper mode after a board rez
+        gCh = param;
+        // a mapped die carries its axes AND tuned physics in the
+        // description: prefer them over the compiled defaults
+        list ax = axesFromDesc();
+        if (llGetListLength(ax) == 6) gDieAxes = ax;
+        phyFromDesc();
+        llSetPrimitiveParams([PRIM_TEMP_ON_REZ, TRUE]);
+        kfmSetup();
+        llListen(gCh, "", NULL_KEY, "");
+        memSay("rez");
     }
     listen(integer ch, string name, key id, string msg) {
         if (gMapper) {
