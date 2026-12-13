@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.5
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.6
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -19,9 +19,11 @@
 // Prim Equivalency system: kfmSetup sets root Convex, children None
 // and adds a blank specular map (materials entry), then verifies and
 // reports physics cost and shapes. No `continue`, no forward refs.
-// v0.5.5: game mode takes MOVE|<pos> (the renderer re-seats a freshly
-// bound die flush on the board using its measured bounding box); the
-// owner menu dialog is rate-limited against the llDialog throttle.
+// v0.5.6: game-mode listen no longer binds gBoard to the first speaker
+// (a dialog button press from an avatar on the same channel poisoned
+// it and silently dropped every later DIE|); board commands are
+// accepted from any speaker, gBoard is learned only from objects.
+// v0.5.5: MOVE|<pos> re-seat at bind, menu dialog rate-limited.
 // Full changelog: repo commit history and the project canvas.
 // ============================================================================
 
@@ -452,7 +454,7 @@ handBoot() {
     kfmSetup();   // test rolls run the real KFM path
     llListen(1, "", llGetOwner(), "");
     llListen(2, "", llGetOwner(), "");   // menu dialog channel
-    llOwnerSay("Die v0.5.5 setup mode. Touch the die for the " +
+    llOwnerSay("Die v0.5.6 setup mode. Touch the die for the " +
                "owner menu: Map Faces or Test Roll. Say /1 " +
                "help for commands.");
 }
@@ -607,19 +609,32 @@ default {
             return;
         }
         if (ch != gCh) return;
-        if (gBoard == NULL_KEY) gBoard = id;
-        if (id != gBoard) return;
+        // board commands come from the board object on this channel;
+        // accept them from any speaker - the channel itself is the
+        // secret. Dialog BUTTON PRESSES also arrive here from avatars,
+        // so the old "first speaker becomes gBoard" check could bind
+        // gBoard to an avatar and silently drop every later DIE|
         if (llSubStringIndex(msg, "DIE|") == 0) {
             integer v = (integer)llDeleteSubString(msg, 0, 3);
             if (v < 1 || v > 6) return;
             tumble(v);
-        } else if (llSubStringIndex(msg, "FACE|") == 0) {
+            return;
+        }
+        if (llSubStringIndex(msg, "FACE|") == 0) {
             showFace((integer)llDeleteSubString(msg, 0, 4));
-        } else if (llSubStringIndex(msg, "MOVE|") == 0) {
+            return;
+        }
+        if (llSubStringIndex(msg, "MOVE|") == 0) {
             // re-seat (used right after bind to sit flush on the board)
             vector p = (vector)llDeleteSubString(msg, 0, 4);
             if (p != ZERO_VECTOR) llSetPos(p);
-        } else if (msg == "POOF") llDie();
+            return;
+        }
+        if (msg == "POOF") { llDie(); return; }
+        // anything else on the channel (dialog presses): learn the
+        // board for the ROLLME relay from the first OBJECT speaker only
+        if (gBoard == NULL_KEY && llGetAgentSize(id) == ZERO_VECTOR)
+            gBoard = id;
     }
     touch_start(integer n) {
         if (gMapper) {

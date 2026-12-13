@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - PEBBLE MOVER  v0.2.4
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PEBBLE MOVER  v0.2.5
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -11,8 +11,10 @@
 // flush-height z), COLOR|<rgb>, POOF. The board key is learned from
 // the first speaker on the channel. Temp on rez. No `continue`, no
 // forward references.
-// v0.2.4: header notes summarized, no functional changes. Full
-// changelog: repo commit history and the project canvas.
+// v0.2.5: commands accepted from any speaker on the channel (dialog
+// button presses from avatars share it and could poison the old
+// first-speaker gBoard check, dropping MOVE|). Full changelog: repo
+// commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
@@ -36,9 +38,10 @@ default {
     }
     listen(integer ch, string name, key id, string msg) {
         if (ch != gCh) return;
-        // trust the first speaker as the board, then stay bound to it
-        if (gBoard == NULL_KEY) gBoard = id;
-        if (id != gBoard) return;
+        // accept from any speaker: the channel is the secret, and
+        // avatar dialog presses share it (they once poisoned gBoard)
+        if (gBoard == NULL_KEY && llGetAgentSize(id) == ZERO_VECTOR)
+            gBoard = id;
         if (llSubStringIndex(msg, "MOVE|") == 0) {
             vector pos = (vector)llDeleteSubString(msg, 0, 4);
             if (pos != ZERO_VECTOR) {

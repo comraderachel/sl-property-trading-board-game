@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -11,8 +11,10 @@
 // object is rezzed for every house AND hotel; the board tints it
 // HOUSE_COLOR or HOTEL_COLOR right after rez. Protocol (rez param =
 // channel): COLOR|<vector>, POOF. Whole linkset temp on rez.
-// v0.3.3: takes MOVE|<pos> so the renderer can re-seat a freshly bound
-// marker flush on the board. Full changelog: repo history + canvas.
+// v0.3.4: commands accepted from any speaker on the channel (avatar
+// dialog presses share it and could poison the old first-speaker
+// gBoard check). v0.3.3: takes MOVE|<pos> for flush re-seat at bind.
+// Full changelog: repo history + canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
@@ -30,8 +32,9 @@ default {
     }
     listen(integer ch, string name, key id, string msg) {
         if (ch != gCh) return;
-        if (gBoard == NULL_KEY) gBoard = id;
-        if (id != gBoard) return;
+        // accept from any speaker; learn the board from objects only
+        if (gBoard == NULL_KEY && llGetAgentSize(id) == ZERO_VECTOR)
+            gBoard = id;
         if (llSubStringIndex(msg, "COLOR|") == 0) {
             llSetLinkColor(LINK_SET,
                            (vector)llDeleteSubString(msg, 0, 5),
