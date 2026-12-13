@@ -20,7 +20,7 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative o
 
 ## Files
 
-Two folders: `game/` holds the scripts that run the game (the four board scripts plus the scripts inside the Die and Player Pebble objects); `setup/` holds the helper scripts that are not needed for a running game (the Marker object script, the calibration probe that reads and dumps the board touch locations, and the die face mapper).
+Two folders: `game/` holds the scripts that run the game (the four board scripts plus the scripts inside the Die, Player Pebble and Marker objects); `setup/` holds the dev tools that are not needed for a running game (the calibration probe that reads and dumps the board touch locations, and the die face mapper).
 
 | File | Goes in | What it does |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Two folders: `game/` holds the scripts that run the game (the four board scripts
 | `game/board-render.lsl` | Board root prim, FOURTH script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
 | `game/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
 | `game/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
-| `setup/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
+| `game/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
 | `setup/probe.lsl` | Dev tool, root prim, temporary | 40-space calibration probe: captures board-space centers into linkset data |
 | `setup/die-mapper.lsl` | Dev tool, inside a test die, temporary | Captures the die face-to-pip axis assignment |
 
