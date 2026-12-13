@@ -1,10 +1,15 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.1
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.4.1: tumble fix. The keyframe list was built as [[pos, rot],
+// dur, ...]: NESTED lists, which LSL forbids ("Lists may not contain
+// lists" at the first DIE| in world, which aborted the handler so the
+// die never animated AND never settled its face). The keyframes are
+// now FLAT pos, rot, dur tuples, the form llSetKeyframedMotion takes.
 // v0.4.0: the die mapper is built in. Rezzed BY THE BOARD (rez param =
 // the dialog channel) the die serves the game exactly as before. Rezzed
 // BY HAND (param 0) it enters face-mapping mode for the owner: touch the
@@ -125,15 +130,15 @@ tumble(integer v) {
                                     <0.0, 0.0, 1.0>);
     float hop = 0.05 + llFrand(0.04);
     llSetKeyframedMotion([
-        [home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.6>,
-         randRot()], 0.14,
-        [home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop>,
-         randRot()], 0.16,
-        [home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.3>,
-         randRot()], 0.15,
-        [home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.1>,
-         randRot()], 0.13,
-        [home, settle], 0.12],
+        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.6>,
+        randRot(), 0.14,
+        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop>,
+        randRot(), 0.16,
+        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.3>,
+        randRot(), 0.15,
+        home + <llFrand(0.04) - 0.02, llFrand(0.04) - 0.02, hop * 0.1>,
+        randRot(), 0.13,
+        home, settle, 0.12],
         [KFM_MODE, KFM_FORWARD]);
     // keyframed motion runs on its own; hold still until it lands,
     // then pin the face exactly (also the fallback path if the motion
