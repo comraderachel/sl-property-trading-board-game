@@ -1,10 +1,17 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.4.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.4.3: KFM prim equivalency setup. The 14:14 field error
+// "failed to play animation. Does your linkset exceed the complexity
+// limit for keyframing?" means the die's saved physics shape did not
+// meet KFM's requirements (Prim Equivalency, physics weight <= 64).
+// Game-mode on_rez now applies the wiki-recommended setup: root prim
+// to a convex hull, all child prims to no physics shape, which brings
+// any die object under the limit with no manual object edit.
 // v0.4.2: tumble keyframes are RELATIVE, not absolute. KFM reads
 // each keyframe "relative to the previous transform of the object"
 // (wiki), so v0.4.1's absolute positions made the simulator treat the
@@ -372,6 +379,14 @@ default {
         // keyframed motion only runs on non-physical prims; a die
         // object saved physical would fall and refuse to animate
         llSetStatus(STATUS_PHYSICS, FALSE);
+        // keyframed motion also requires a Prim Equivalency linkset
+        // with physics weight <= 64; the wiki-recommended setup is a
+        // convex-hull root and physics-less children, so whatever the
+        // Die object was saved as comes under the limit automatically
+        llSetLinkPrimitiveParamsFast(LINK_ROOT, [
+            PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX,
+            PRIM_LINK_TARGET, LINK_ALL_CHILDREN,
+            PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
         llListen(gCh, "", NULL_KEY, "");
         memSay("rez");
     }
