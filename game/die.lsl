@@ -1,10 +1,26 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.5.2: KFM complexity diagnostic. The 14:31 field test: the die
+// booted setup mode (kfmSetup ran at 14:30), Test Roll STILL failed
+// with "Does your linkset exceed the complexity limit for
+// keyframing?", and the roll itself completed and settled (the
+// refusal is soft; unlike the v0.4.2 velocity error it does not
+// abort the handler, so showFace still pins the face and the game
+// works). The scripted equivalency setup is therefore not enough
+// for this die object. kfmSetup now VERIFIES instead of trusting:
+// the root and child shape sets are two separate calls (the old
+// PRIM_LINK_TARGET with an aggregate is the suspect form), it
+// reads back every link's physics shape, reads the object's
+// physics cost (keyframing needs it under 64) and reports all of
+// it to the owner. If the cost stays over 64 after the setup, the
+// object itself needs the one-time build-tool physics-shape edit
+// (Edit > Features > Physics shape: children None, root Convex
+// Hull) or a lighter die mesh; a script cannot fix that.
 // v0.5.1: touch-dead-after-reset fix. Every boot path lived in
 // on_rez, which never fires on a manual script reset or an
 // in-place script paste: the die compiled, showed Running, and
@@ -144,17 +160,52 @@ integer gPhyFrames  = 7;     // KFM frames per waypoint (minimum 6)
 memSay(string tag) {
     llOwnerSay("MEM die " + tag + " " + (string)llGetFreeMemory());
 }
+// physics-shape name for the KFM diagnostic report
+string shapeName(integer sh) {
+    if (sh == PRIM_PHYSICS_SHAPE_PRIM) return "Prim";
+    if (sh == PRIM_PHYSICS_SHAPE_CONVEX) return "Convex";
+    if (sh == PRIM_PHYSICS_SHAPE_NONE) return "None";
+    return "?" + (string)sh;
+}
 // KFM requirements, shared by both modes: the prim must be
 // non-physical, and keyframed motion only runs on a Prim Equivalency
-// linkset with physics weight <= 64 - the wiki-recommended setup is
-// a convex-hull root with physics-less children, which brings any
-// die object under the limit with no manual object edit
+// linkset with physics weight <= 64. The wiki-recommended setup is a
+// convex-hull root with physics-less children. v0.5.2: the setup
+// also verifies itself, because the 14:31 field test proved the
+// shape calls alone did not clear the complexity check for this
+// die object
 kfmSetup() {
     llSetStatus(STATUS_PHYSICS, FALSE);
-    llSetLinkPrimitiveParamsFast(LINK_ROOT, [
-        PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX,
-        PRIM_LINK_TARGET, LINK_ALL_CHILDREN,
-        PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
+    llSetLinkPrimitiveParamsFast(LINK_ROOT,
+        [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
+    llSetLinkPrimitiveParamsFast(LINK_ALL_CHILDREN,
+        [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
+    // read back the shapes: the root must be Convex, every child
+    // must be None, and the object's physics cost must stay under
+    // 64 for keyframed motion to start
+    integer n = llGetNumberOfPrims();
+    integer badKids = 0;
+    integer i;
+    for (i = 2; i <= n; i++) {
+        list sh = llGetLinkPrimitiveParams(i, [PRIM_PHYSICS_SHAPE_TYPE]);
+        if (llList2Integer(sh, 0) != PRIM_PHYSICS_SHAPE_NONE) badKids++;
+    }
+    list rs = llGetLinkPrimitiveParams(LINK_ROOT,
+                                      [PRIM_PHYSICS_SHAPE_TYPE]);
+    integer rootSh = llList2Integer(rs, 0);
+    float pc = llList2Float(
+        llGetObjectDetails(llGetKey(), [OBJECT_PHYSICS_COST]), 0);
+    llOwnerSay("KFM setup: physics cost " + (string)pc +
+               " (keyframing needs under 64), root shape " +
+               shapeName(rootSh) + ", " + (string)badKids +
+               " of " + (string)(n - 1) + " child prims still solid");
+    if (pc > 64.0)
+        llOwnerSay("This die object is too heavy for keyframed " +
+                   "motion even after the setup. It needs a one-" +
+                   "time build-tool physics-shape edit (Edit > " +
+                   "Features > Physics shape: child prims None, " +
+                   "root Convex Hull) or a lighter die mesh. Rolls " +
+                   "still settle correctly without the tumble.");
 }
 // read the face axes from the object description; returns [] when
 // absent or malformed, and the caller keeps the compiled default.
