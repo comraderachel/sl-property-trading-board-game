@@ -1,11 +1,29 @@
 // =============================================================================
-// Second Life Property Trading Board Game - Board Banker (root prim, 4th script) - v0.1.1
+// Second Life Property Trading Board Game - Board Banker (root prim, 4th script) - v0.2.0
 // =============================================================================
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.2.0: the start-order roll moves here from the engine (engine
+// v0.9.13; the v0.9.12 orderRoll pushed that script past its memory
+// edge). New ORDER on 7405: every seated player rolls two dice,
+// the highest unique sum takes the next open slot, and the players
+// tied at the top roll again. The dice tumble through the renderer
+// on 7401 (num-based, same as the engine's DICEROLL) and the
+// narration goes through the data script's SAYC relay with the
+// SAME codes the engine used (orderroll, rolls, ordertie,
+// startorder), so the chat reads identically. Reply
+// EV|ORDERED||csv|d1|d2 on 7404; the trailing dice values keep
+// the engine's "dice" mirror in step with the faces shown.
+// v0.2.0 also prices rent for the engine (rentFor, ownsFullGroup
+// and countType left that script): RENT|space|roll on 7405,
+// reply EV|RENT||amount|ownerRow on 7404 with the owner's LIST
+// INDEX and the same rent ladder (railroad 25 * 2^(count-1),
+// utility x4 / x10 with both, property price/10 per house, x25
+// hotel, x2 with the full color group). The engine charges and
+// narrates; this script only reads the deed/own/houses keys.
 // v0.1.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
@@ -29,10 +47,14 @@
 //       DUMP            the owner Dump State print
 //       AUCT|space      auction that space among the alive players
 //       AUCTSTOP        abort any running auction
+//       ORDER           roll for start order (reply EV|ORDERED)
+//       RENT|space|roll price the rent on that space (reply EV|RENT)
 //   num 7404  banker -> engine
 //       EV|CARD|key|effect
 //       EV|AUCW|key|space|amount   auction sold
 //       EV|AUCN||space             auction with no sale
+//       EV|ORDERED||csv|d1|d2      start order fixed, last dice shown
+//       EV|RENT||amount|ownerRow   rent price for the landing player
 //
 // Auction rules: members are the alive players (the one who passed or
 // could not pay may bid too); bids rise in L$10 steps; every prompt
@@ -302,6 +324,152 @@ aucStart(integer space) {
     aucPromptNext();
 }
 
+// narration through the data script's SAYC relay (num 7403 is
+// source-agnostic; this script already sends MMAIN there). The
+// codes are the ones the engine's ordering roll used before the
+// v0.9.13 offload, so the chat reads identically
+sayC(string code, string args) {
+    llMessageLinked(LINK_THIS, 7403, "SAYC|" + code + "|" + args, "");
+}
+
+// ORDER: roll for start order, moved from the engine v0.9.13.
+// Every seated player rolls two dice (the board dice tumble on
+// 7401, narration through SAYC), the highest unique sum takes the
+// next open slot, and the players tied at the top roll again; an
+// unrolled seat carries score 0, and a real roll is always 2-12,
+// so 0 safely means "roll me". Reply EV|ORDERED||csv|d1|d2; with
+// fewer than two players the seats keep join order. The sleeps
+// block this script briefly at game start, when nothing else runs
+doOrder() {
+    list names = [];
+    list rows = llParseString2List(llLinksetDataRead("players"),
+                                   [";"], []);
+    integer i;
+    for (i = 0; i < llGetListLength(rows); i++) {
+        list r = llParseString2List(llList2String(rows, i), [","], []);
+        if (llGetListLength(r) == 6) names += [llList2String(r, 1)];
+    }
+    integer n = llGetListLength(names);
+    list order = [];
+    integer d1 = 0; integer d2 = 0;
+    if (n >= 2) {
+        sayC("orderroll", "");
+        list pool = []; list scores = []; list onames = [];
+        integer j; integer seat; integer top; integer p;
+        for (i = 0; i < n; i++) { pool += [i]; scores += [0]; }
+        while (llGetListLength(pool) > 0) {
+            for (j = 0; j < llGetListLength(pool); j++) {
+                seat = llList2Integer(pool, j);
+                if (llList2Integer(scores, seat) == 0) {
+                    d1 = 1 + (integer)llFrand(6.0);
+                    d2 = 1 + (integer)llFrand(6.0);
+                    scores = llListReplaceList(scores,
+                        [d1 + d2], seat, seat);
+                    llMessageLinked(LINK_THIS, 7401,
+                        "DICEROLL|" + (string)d1 + "|" + (string)d2,
+                        "");
+                    sayC("rolls", llList2String(names, seat) + "|" +
+                         (string)d1 + "|" + (string)d2);
+                    llSleep(1.2);
+                }
+            }
+            top = 0;
+            for (j = 0; j < llGetListLength(pool); j++) {
+                integer sc = llList2Integer(scores,
+                    llList2Integer(pool, j));
+                if (sc > top) top = sc;
+            }
+            list tied = [];
+            for (j = 0; j < llGetListLength(pool); j++) {
+                seat = llList2Integer(pool, j);
+                if (llList2Integer(scores, seat) == top)
+                    tied += [seat];
+            }
+            if (llGetListLength(tied) == 1) {
+                seat = llList2Integer(tied, 0);
+                order += [seat];
+                onames += [llList2String(names, seat)];
+                p = llListFindList(pool, [seat]);
+                pool = llDeleteSubList(pool, p, p);
+            } else {
+                sayC("ordertie", (string)llGetListLength(tied) + "|" +
+                     (string)top);
+                for (j = 0; j < llGetListLength(tied); j++) {
+                    seat = llList2Integer(tied, j);
+                    scores = llListReplaceList(scores, [0], seat, seat);
+                }
+            }
+        }
+        sayC("startorder", llDumpList2String(onames, ", "));
+    } else {
+        for (i = 0; i < n; i++) order += [i];
+    }
+    llMessageLinked(LINK_THIS, 7404,
+                    "EV|ORDERED||" + llDumpList2String(order, ",") +
+                    "|" + (string)d1 + "|" + (string)d2, "");
+    memSay("order");
+}
+
+// how many deeds of this type (1 = railroad, 2 = utility) the
+// owner (engine LIST INDEX) holds
+integer countTypeB(integer owner, integer type) {
+    string ownCsv = llLinksetDataRead("own");
+    integer n = 0; integer i;
+    for (i = 0; i < 40; i++) {
+        list dr = deedRowB(i);
+        if (llList2Integer(dr, 1) == type &&
+            pairValB(ownCsv, i) == owner) n++;
+    }
+    return n;
+}
+// TRUE when the owner holds every space of the color group
+integer ownsGroupB(integer owner, integer group) {
+    string ownCsv = llLinksetDataRead("own");
+    integer n = 0; integer i;
+    for (i = 0; i < 40; i++) {
+        if (llList2Integer(deedRowB(i), 3) == group) {
+            if (pairValB(ownCsv, i) != owner) return FALSE;
+            n++;
+        }
+    }
+    return n > 0;
+}
+// RENT|space|roll: price the rent, moved from the engine v0.9.13
+// (its memory edge). Same ladder the engine used. The "own" CSV
+// stores the owner's engine LIST INDEX, and the reply
+// EV|RENT||amount|ownerRow uses that index; amount 0 (no owner
+// readable, or a utility hit with a zero roll) just ends the turn.
+doRent(integer space, integer roll) {
+    integer owner = pairValB(llLinksetDataRead("own"), space);
+    integer amt = 0;
+    if (owner >= 0) {
+        list dr = deedRowB(space);
+        integer type = llList2Integer(dr, 1);
+        integer price = llList2Integer(dr, 2);
+        if (type == 1)             // railroad
+            amt = 25 * (integer)llPow(2.0, countTypeB(owner, 1) - 1);
+        else if (type == 2) {      // utility
+            if (countTypeB(owner, 2) >= 2) amt = roll * 10;
+            else amt = roll * 4;
+        } else if (type == 0) {    // property
+            integer base = price / 10;   // PLACEHOLDER rent model
+            integer h = pairValB(llLinksetDataRead("houses"), space);
+            if (h < 0) h = 0;
+            if (h >= 5) amt = base * 25;  // hotel
+            else if (h > 0) {
+                integer mult = 1; integer k;
+                for (k = 0; k < h; k++) mult *= 2;
+                amt = base * mult;
+            } else if (ownsGroupB(owner, llList2Integer(dr, 3)))
+                amt = base * 2;
+            else amt = base;
+        }
+    }
+    llMessageLinked(LINK_THIS, 7404,
+                    "EV|RENT||" + (string)amt + "|" + (string)owner,
+                    "");
+}
+
 default {
     state_entry() {
         integer h = (integer)("0x" +
@@ -350,6 +518,10 @@ default {
         else if (verb == "DUMP") doDump();
         else if (verb == "AUCT") aucStart((integer)llList2String(f, 1));
         else if (verb == "AUCTSTOP") aucAbort();
+        else if (verb == "ORDER") doOrder();
+        else if (verb == "RENT")
+            doRent((integer)llList2String(f, 1),
+                   (integer)llList2String(f, 2));
     }
     // auction prompt countdown: zero is a pass
     timer() {

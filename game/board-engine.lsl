@@ -1,10 +1,32 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.12
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.13
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.9.13: memory offload - the ordering roll moves to the banker.
+// The v0.9.12 orderRoll() pushed this script past its memory edge
+// (field Stack-Heap Collision). The whole roll loop now lives in
+// the Board Banker (v0.2.0), the richest script (~35 KB free):
+// startGame sends ORDER on 7405 and the banker rolls, narrates
+// (through the data script's SAYC relay with the SAME codes, so
+// chat reads identically), tumbles the dice on 7401 and replies
+// EV|ORDERED||csv|d1|d2 on 7404. applyOrder() applies the csv,
+// persists, renders and opens the first turn; with no banker
+// script present the seats play in join order. orderFromCsv is
+// shared with loadState. The engine keeps only the small apply
+// path; the heavy loop, its lists and the per-roll sleeps are
+// gone from this script.
+// v0.9.13 also moves rent pricing to the banker (RENT|space|roll on
+// 7405, EV|RENT||amount|ownerRow back on 7404, gRentWait gates stale
+// replies): rentFor, ownsFullGroup and countType leave the engine,
+// the banker reads the same deed/own/houses keys it already owns.
+// And a real pre-existing bug fixed: AUCW/AUCN sat behind the
+// current-player gate in uEvent, but the auction winner is usually
+// another player, so the settle message was dropped as "not turn"
+// and the game hung with the auction flag set. The banker results
+// (AUCW/AUCN/RENT) now run before the turn gate.
 // v0.9.12: start order by dice roll. startGame runs orderRoll():
 // every seated player rolls two dice (narrated, the board dice
 // tumble), the highest unique sum takes the next turn slot, and
@@ -208,6 +230,7 @@ list   gOrder;        // seat numbers in turn order, set by orderRoll
 // the engine only hands over the landing as CARDW and the timer as
 // TICK, and applies the returned effect as EV|CARD.
 integer gAuctWait = 0;              // space + 1 while an auction runs
+integer gRentWait = 0;               // space + 1 while the banker prices rent
 
 // ---------- persistence (linkset data survives reset + region restart) ------
 string playersCsv() {
@@ -250,6 +273,17 @@ saveState() {
     llLinksetDataWrite("dice", (string)gDie1 + "," + (string)gDie2);
     llLinksetDataWrite("order", llDumpList2String(gOrder, ","));
 }
+// seats csv ("0,2,1,3") -> list of seat numbers; an empty or absent
+// csv gives an empty list. Shared by loadState (the persisted
+// order) and applyOrder (the banker's ORDERED reply)
+list orderFromCsv(string csv) {
+    list ord = [];
+    list ov = llParseString2List(csv, [","], []);
+    integer i;
+    for (i = 0; i < llGetListLength(ov); i++)
+        ord += [(integer)llList2String(ov, i)];
+    return ord;
+}
 loadState() {
     gPlayers = []; gOwnership = []; gHouses = [];
     string s = llLinksetDataRead("players");
@@ -273,10 +307,7 @@ loadState() {
     list dv = llParseString2List(llLinksetDataRead("dice"), [","], []);
     gDie1 = llList2Integer(dv, 0);
     gDie2 = llList2Integer(dv, 1);
-    gOrder = [];
-    list ov = llParseString2List(llLinksetDataRead("order"), [","], []);
-    for (i = 0; i < llGetListLength(ov); i++)
-        gOrder += [(integer)llList2String(ov, i)];
+    gOrder = orderFromCsv(llLinksetDataRead("order"));
     if (llGetListLength(gOrder) != llGetListLength(gPlayers) / 6) {
         gOrder = [];   // no order yet or stale: fall back to seat order
         for (i = 0; i < llGetListLength(gPlayers) / 6; i++) gOrder += [i];
@@ -313,17 +344,6 @@ integer deedInt(integer space, integer field) {
     // field 1 = type, 2 = price, 3 = group
     return llList2Integer(llParseString2List(deedRow(space), ["|"], []), field);
 }
-// TRUE when pRow owns every space of the color group
-integer ownsFullGroup(integer pRow, integer group) {
-    integer n = 0; integer i;
-    for (i = 0; i < 40; i++) {
-        if (deedInt(i, 3) == group) {
-            if (ownerOf(i) != pRow) return FALSE;
-            n++;
-        }
-    }
-    return n > 0;
-}
 integer housesOn(integer space) {
     integer i;
     for (i = 0; i < llGetListLength(gHouses); i += 2)
@@ -340,12 +360,6 @@ setHouses(integer space, integer n) {
         }
     }
     if (n > 0) gHouses += [space, n];
-}
-integer countType(integer pRow, integer type) {
-    integer n = 0; integer i;
-    for (i = 0; i < 40; i++)
-        if (deedInt(i, 1) == type && ownerOf(i) == pRow) n++;
-    return n;
 }
 
 // ---------- UI bridge (the Board UI script owns all chat/dialog I/O) ---------
@@ -438,31 +452,6 @@ earn(integer pRow, integer amt) {
     gPlayers = llListReplaceList(gPlayers, [cash + amt], pRow+2, pRow+2);
 }
 
-integer rentFor(integer space, integer roll) {
-    integer pRow = ownerOf(space);
-    if (pRow < 0) return 0;
-    integer type = deedInt(space, 1);
-    integer price = deedInt(space, 2);
-    integer group = deedInt(space, 3);
-    if (type == T_RAIL)
-        return 25 * (integer)llPow(2.0, countType(pRow, T_RAIL) - 1);
-    if (type == T_UTIL) {
-        if (countType(pRow, T_UTIL) >= 2) return roll * 10;
-        return roll * 4;
-    }
-    if (type != T_PROP) return 0;
-    integer base = price / 10;              // PLACEHOLDER rent model
-    integer h = housesOn(space);
-    if (h >= 5) return base * 25;           // hotel
-    if (h > 0) {
-        integer mult = 1; integer k2;
-        for (k2 = 0; k2 < h; k2++) mult *= 2;
-        return base * mult;
-    }
-    if (ownsFullGroup(pRow, group)) return base * 2;
-    return base;
-}
-
 // ---------- game flow -------------------------------------------------------
 beginTurn() {
     integer pRow = gCur;
@@ -491,6 +480,7 @@ endTurn() {
         gAuctWait = 0;
         sendB("AUCTSTOP");
     }
+    gRentWait = 0;   // a stale rent price dies with the turn
     integer pRow = gCur;
     integer jailLeft = llList2Integer(gPlayers, pRow+4);
     if (jailLeft > 0)
@@ -532,6 +522,7 @@ endGame() {
     gCur = 0;
     gInGame = FALSE;
     gAuctWait = 0;
+    gRentWait = 0;
     sendB("AUCTSTOP");              // kill a running auction
     clearKeys();
     sendSync();                 // UI mirror re-reads the now-empty keys
@@ -626,13 +617,12 @@ landOn(integer pRow, integer space, integer roll) {
         return;
     }
     if (owner == pRow) { endTurn(); return; }
-    integer rent = rentFor(space, roll);
-    if (rent <= 0) { endTurn(); return; }
-    if (!spend(pRow, rent)) { dropPlayer(pRow, "bankrupt"); return; }
-    earn(owner, rent);
-    sayC("rent", nm + "|" + (string)rent + "|" +
-         llList2String(gPlayers, owner+1));
-    endTurn();
+    // the banker prices the rent (v0.9.13 offload; it reads the
+    // same deed/own/houses keys). The payer is the current player;
+    // the EV|RENT reply charges and ends the turn, and gRentWait
+    // kills stale replies after a forfeit or a reset
+    gRentWait = space + 1;
+    sendB("RENT|" + (string)space + "|" + (string)roll);
 }
 
 // set the player's new space, move the pebble, persist, resolve the
@@ -728,62 +718,39 @@ buildHouse(integer pRow, integer space) {
     syncR();
 }
 
-// roll for start order (v0.9.12). Every player rolls two dice
-// (narrated, the board dice tumble), the highest unique sum takes
-// the next open slot, and the players tied at the top roll again.
-// An unrolled seat carries score 0; a real roll is always 2-12, so
-// 0 safely means "roll me". Each roll sleeps 1.2 s so the dice
-// finish tumbling; the engine queues touches during that time.
-orderRoll() {
-    integer n = playerCount();
-    list pool = []; list scores = []; list names = [];
-    integer i; integer j; integer seat; integer top; integer p;
-    for (i = 0; i < n; i++) { pool += [i]; scores += [0]; }
-    sayC("orderroll", "");
-    while (llGetListLength(pool) > 0) {
-        for (j = 0; j < llGetListLength(pool); j++) {
-            seat = llList2Integer(pool, j);
-            if (llList2Integer(scores, seat) == 0) {
-                integer d1 = 1 + (integer)llFrand(6.0);
-                integer d2 = 1 + (integer)llFrand(6.0);
-                scores = llListReplaceList(scores, [d1 + d2], seat, seat);
-                gDie1 = d1; gDie2 = d2;
-                sendR("DICEROLL|" + (string)d1 + "|" + (string)d2);
-                sayC("rolls", llList2String(gPlayers, seat*6+1) + "|" +
-                     (string)d1 + "|" + (string)d2);
-                llSleep(1.2);
-            }
-        }
-        top = 0;
-        for (j = 0; j < llGetListLength(pool); j++) {
-            integer s = llList2Integer(scores, llList2Integer(pool, j));
-            if (s > top) top = s;
-        }
-        list tied = [];
-        for (j = 0; j < llGetListLength(pool); j++) {
-            seat = llList2Integer(pool, j);
-            if (llList2Integer(scores, seat) == top) tied += [seat];
-        }
-        if (llGetListLength(tied) == 1) {
-            seat = llList2Integer(tied, 0);
-            gOrder += [seat];
-            names += [llList2String(gPlayers, seat*6+1)];
-            p = llListFindList(pool, [seat]);
-            pool = llDeleteSubList(pool, p, p);
-        } else {
-            sayC("ordertie", (string)llGetListLength(tied) + "|" +
-                 (string)top);
-            for (j = 0; j < llGetListLength(tied); j++) {
-                seat = llList2Integer(tied, j);
-                scores = llListReplaceList(scores, [0], seat, seat);
-            }
-        }
+// plain seat order csv ("0,1,2"), the no-banker fallback
+string seatCsv() {
+    string s = "";
+    integer i;
+    for (i = 0; i < playerCount(); i++) {
+        if (i) s += ",";
+        s += (string)i;
     }
-    sayC("startorder", llDumpList2String(names, ", "));
-    memSay("order");
+    return s;
 }
 
-// start the game: roll for start order, then the winner's turn
+// apply the banker's ORDERED reply (arg = csv|lastd1|lastd2): set
+// the turn order, persist, render and open the first turn. The
+// last dice values keep the "dice" mirror in step with the faces
+// the dice are already showing. A malformed csv (wrong count) is
+// ignored, so the game waits for a valid reply
+applyOrder(string arg) {
+    list f = llParseString2List(arg, ["|"], []);
+    gOrder = orderFromCsv(llList2String(f, 0));
+    if (llGetListLength(gOrder) != playerCount()) return;
+    if (llGetListLength(f) >= 3) {
+        gDie1 = llList2Integer(f, 1);
+        gDie2 = llList2Integer(f, 2);
+    }
+    saveState();
+    resendRenders();   // renderer re-reads state and rezzes pebbles
+    gCur = llList2Integer(gOrder, 0) * 6;
+    beginTurn();
+}
+
+// start the game: the banker rolls for start order (ORDER on 7405,
+// its EV|ORDERED reply opens the first turn); with no banker the
+// seats play in join order, as before v0.9.12
 startGame() {
     if (gInGame) return;   // a stale Start press cannot re-init a game
     if (playerCount() < MIN_PLAYERS) {
@@ -793,11 +760,10 @@ startGame() {
     gInGame = TRUE;
     llLinksetDataWrite("ingame", "1");
     sayC("begins", (string)START_MONEY);
-    orderRoll();   // fills gOrder and narrates the rolls
-    saveState();   // persist the order next to the ingame flag
-    resendRenders();   // renderer re-reads state and rezzes pebbles
-    gCur = llList2Integer(gOrder, 0) * 6;
-    beginTurn();
+    saveState();   // the banker reads the names from the players key
+    if (llGetInventoryType("Board Banker") != INVENTORY_SCRIPT)
+        applyOrder(seatCsv());
+    else sendB("ORDER");
 }
 
 // owner "Reset": wipes the game-state keys only; the table keys stay
@@ -818,6 +784,11 @@ doReset() {
 uEvent(key id, string sem, string arg) {
     if (sem == "START") {
         if (!gInGame) startGame();
+        return;
+    }
+    // the banker's ordering-roll result (arg = csv|lastd1|lastd2)
+    if (sem == "ORDERED") {
+        if (gInGame) applyOrder(arg);
         return;
     }
     if (sem == "OMEM") {
@@ -861,6 +832,51 @@ uEvent(key id, string sem, string arg) {
         if (gInGame) endTurn();
         return;
     }
+    // banker results (auction sale / no sale / rent price). These
+    // are not the toucher's actions - the auction winner is often
+    // another player - so they run BEFORE the turn gate; the wait
+    // flags kill anything stale (forfeit, reset, next turn)
+    if (sem == "AUCW") {
+        if (gAuctWait == 0) return;
+        integer aSpace = gAuctWait - 1;
+        integer aAmt = (integer)llList2String(
+            llParseString2List(arg, ["|"], []), 1);
+        integer aRow = findPlayer(id);
+        gAuctWait = 0;
+        // spend() re-validates the price, so a stale or forged
+        // result just settles as "no sale"
+        if (aAmt > 0 && aRow >= 0 && spend(aRow, aAmt)) {
+            gOwnership += [aSpace, aRow];
+            sayC("aucbuys", llList2String(gPlayers, aRow+1) + "|" +
+                 deedName(aSpace) + "|" + (string)aAmt);
+        } else sayC("aucnone", deedName(aSpace));
+        endTurn();
+        return;
+    }
+    if (sem == "AUCN") {
+        if (gAuctWait == 0) return;
+        integer aSp2 = (integer)arg;
+        gAuctWait = 0;
+        sayC("aucnone", deedName(aSp2));
+        endTurn();
+        return;
+    }
+    // the banker's rent price (arg = amount|ownerRow); the payer is
+    // the current player, gRentWait kills stale replies
+    if (sem == "RENT") {
+        if (gRentWait == 0) return;
+        gRentWait = 0;
+        list rf = llParseString2List(arg, ["|"], []);
+        integer rAmt = llList2Integer(rf, 0);
+        integer rOwner = llList2Integer(rf, 1);
+        if (rAmt <= 0 || rOwner < 0) { endTurn(); return; }
+        if (!spend(gCur, rAmt)) { dropPlayer(gCur, "bankrupt"); return; }
+        earn(rOwner, rAmt);
+        sayC("rent", llList2String(gPlayers, gCur+1) + "|" +
+             (string)rAmt + "|" + llList2String(gPlayers, rOwner+1));
+        endTurn();
+        return;
+    }
     integer pRow = findPlayer(id);
     if (pRow < 0 || !gInGame || pRow != gCur) {
         if (pRow >= 0) tellC(id, "notturn", "");
@@ -899,31 +915,6 @@ uEvent(key id, string sem, string arg) {
         } else { sayC("nodoubles", ""); endTurn(); }
     }
     else if (sem == "BUILD") buildHouse(pRow, (integer)arg);
-    // banker auction results; gAuctWait gates stale messages and
-    // holds the auctioned space + 1 until the sale settles
-    else if (sem == "AUCW") {
-        if (gAuctWait == 0) return;
-        integer aSpace = gAuctWait - 1;
-        integer aAmt = (integer)llList2String(
-            llParseString2List(arg, ["|"], []), 1);
-        integer aRow = findPlayer(id);
-        gAuctWait = 0;
-        // spend() re-validates the price, so a stale or forged
-        // result just settles as "no sale"
-        if (aAmt > 0 && aRow >= 0 && spend(aRow, aAmt)) {
-            gOwnership += [aSpace, aRow];
-            sayC("aucbuys", llList2String(gPlayers, aRow+1) + "|" +
-                 deedName(aSpace) + "|" + (string)aAmt);
-        } else sayC("aucnone", deedName(aSpace));
-        endTurn();
-    }
-    else if (sem == "AUCN") {
-        if (gAuctWait == 0) return;
-        integer aSp2 = (integer)arg;
-        gAuctWait = 0;
-        sayC("aucnone", deedName(aSp2));
-        endTurn();
-    }
 }
 // touch relay (the data script routes the deck prims and the whole
 // pending-card interaction since v0.9.10; this is purely game routing)
