@@ -1,6 +1,14 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - DIE FACE MAPPER  v0.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE FACE MAPPER  v0.2.1
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.2.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // Drop this in ONE die prim (a cube textured with the six dice-face
 // textures, one face per texture). It GUIDES you: it tells you which pip
 // face to touch next, assigns that value to the face you touch, saves every
@@ -187,7 +195,7 @@ default {
         loadMap();
         gNext = nextValue();
         llListen(CH, "", llGetOwner(), "");
-        llOwnerSay("Luskwood Die Mapper v0.2 ready. " +
+        llOwnerSay("Die Mapper v0.2.1 ready. " +
                    (string)(llGetListLength(gMap)/3) +
                    "/6 values assigned. Say /1 help.");
         announceNext();

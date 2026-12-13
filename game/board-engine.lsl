@@ -1,5 +1,14 @@
 // ============================================================================
-// LUSKWOOD BOARD - GAME ENGINE  v0.9.7
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.8
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.9.8: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // v0.9.7: the banker split. Card draws, Status, Deeds, Dump State
 // and the new property auctions move to the Board Banker script
 // (num 7405); the engine keeps only the rules: passing on or being

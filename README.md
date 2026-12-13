@@ -2,15 +2,15 @@
 
 This instance is branded as the Luskwood Board.
 
-A property-trading board game for Second Life, built as a single linkset. The engine itself is generic: every resident-facing string, including the game title, the jail name, the space names and the card decks, comes from one notecard. This instance is branded for Luskwood, with spaces named after real Luskwood locations (Luskwood General Store, Eltee Head Pub, Tehama Estates, the Cornfield jail, and so on) and two event decks, Fate and the Community Fund.
+EARLY ALPHA, NOT FULLY TESTED. This game is incomplete and under active development. A full game has not been played end to end, rent ladders are placeholders, several prices are unverified against the board art, and it may behave in surprising ways. Expect bugs and changes without notice.
 
-This is a work in progress, in an alpha state. It compiles and has been played partway in world, but a full game has not been played end to end yet. Rent ladders are placeholders, several prices are unverified against the board art, and the whole thing may still behave in surprising ways. Expect changes without notice.
+A property-trading board game for Second Life, built as a single linkset. The engine itself is generic: every resident-facing string, including the game title, the jail name, the space names and the card decks, comes from one notecard. This instance is branded for Luskwood, with spaces named after real Luskwood locations (Luskwood General Store, Eltee Head Pub, Tehama Estates, the Cornfield jail, and so on) and two event decks, Fate and the Community Fund.
 
 One file per script, one script per object slot. Updates are always pushed to the same file path so commit history tracks line changes.
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). Every distributed copy or derivative of these scripts must stay open under the same license.
+MPL-2.0. See [LICENSE](LICENSE) for the full Mozilla Public License 2.0 text. Every script file carries the MPL-2.0 header at the top. The script is MPL-2.0 and must remain full permission and source-visible if you redistribute it; in world terms, a redistributed script must stay full permission with its source visible, while anything a builder adds around a script in a larger product carries no such obligation. The `board-data.txt` notecard text (the editable game strings) is documentation and is CC BY 4.0.
 
 ## Trademarks
 
@@ -59,7 +59,7 @@ Two folders: `game/` holds the scripts that run the game (the four board scripts
 
 ## Status
 
-Alpha, work in progress. Engine v0.9.7, data+UI v0.8.8, banker v0.1.0, renderer v0.3.0, die v0.2.0, pebble v0.2.2. Script memory is the reason for the split: the engine exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out; the banker split later took the card draws, state prints and the auction machine off the data/UI script, which was the second-tightest budget. Measured in world the engine boots with roughly 3.5 KB free and sits near 2 KB mid-game; the project watches for it approaching 1500 bytes free before cutting features. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
+Early alpha, not fully tested; see the notice at the top. Engine v0.9.8, data+UI v0.8.9, banker v0.1.1, renderer v0.3.1, die v0.2.1, pebble v0.2.3, marker v0.3.1. Script memory is the reason for the split: the engine exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out; the banker split later took the card draws, state prints and the auction machine off the data/UI script, which was the second-tightest budget. Measured in world the engine boots with roughly 3.5 KB free and sits near 2 KB mid-game; the project watches for it approaching 1500 bytes free before cutting features. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
 
 Contact in world: rachel.possum
 

@@ -1,5 +1,14 @@
 // ============================================================================
-// LUSKWOOD BOARD - DIE  v0.2.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.2.1
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.2.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // v0.2.0: clickable. Touching the die sends a roll request
 // for the toucher to the board (the engine only rolls if the
 // toucher's turn is active).

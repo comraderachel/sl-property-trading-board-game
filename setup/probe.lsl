@@ -1,6 +1,14 @@
-
 // ============================================================================
-// LUSKWOOD BOARD - PROBE  v0.2.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PROBE  v0.2.2
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.2.2: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // Drop this in the board prim (0.6 x 0.6 x 0.01, taper 0.05). It captures the
 // click position of every space so the game engine's coordinate table can be
 // built from REAL touch data. The taper is handled automatically: touches
@@ -203,7 +211,7 @@ default {
         gMenuCh = -((integer)llFrand(1000000.0)) - 1;
         llListen(CH, "", llGetOwner(), "");
         gMenuListen = llListen(gMenuCh, "", llGetOwner(), "");
-        llOwnerSay("Luskwood Board Probe v0.2.1 ready. " + (string)gIdx +
+        llOwnerSay("Board Probe v0.2.2 ready. " + (string)gIdx +
                    "/40 points stored. Touch the board for the menu.");
     }
     on_rez(integer p) { llResetScript(); }

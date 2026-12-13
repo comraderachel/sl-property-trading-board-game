@@ -1,5 +1,14 @@
 // ============================================================================
-// LUSKWOOD BOARD - DATA + UI SCRIPT  v0.8.8
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.8.9
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.8.9: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // v0.8.8: the banker split. Card draws, Status, Deeds and Dump
 // State move to the new Board Banker script (num 7405); this
 // script forwards Deeds and Dump State presses to the banker

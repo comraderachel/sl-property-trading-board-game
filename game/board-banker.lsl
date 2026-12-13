@@ -1,6 +1,15 @@
 // =============================================================================
-// Luskwood Property Game - Board Banker (root prim, 4th script) - v0.1.0
+// Second Life Property Trading Board Game - Board Banker (root prim, 4th script) - v0.1.1
 // =============================================================================
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.1.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // The banker owns everything players ask the bank for: card draws, the
 // Status whisper, the Deeds list, the owner Dump State print, and
 // property auctions. The engine hands work over num 7405 and the banker

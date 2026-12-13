@@ -1,5 +1,14 @@
 // ============================================================================
-// LUSKWOOD BOARD - RENDERER SCRIPT  v0.3.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.1
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.3.1: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // v0.3.0: measured geometry. Every temp object is measured with
 // llGetBoundingBox at bind time: pebble flush height, marker
 // seating and the die's dice-spot z are computed from the real

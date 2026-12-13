@@ -1,5 +1,14 @@
 // ============================================================================
-// LUSKWOOD BOARD - PEBBLE MOVER  v0.2.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PEBBLE MOVER  v0.2.3
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+// The script is MPL-2.0 and must remain full permission and source-visible
+// if you redistribute it.
+// v0.2.3: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
+// Luskwood Board instance name to the generic game name. No
+// functional changes.
+
 // Goes inside the "Player Pebble" object in the board root inventory.
 // The board temp-rezzes one pebble per player with its dialog channel as
 // the rez param; the pebble then obeys only that board.
