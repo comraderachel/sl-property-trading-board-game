@@ -1,10 +1,12 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.10
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.11
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.9.11: the seat-color line at join is a public whisper now
+// ("<name> has the X pebble."), not a private IM to the joiner.
 // v0.9.10: second boot-fit cut, structural. The pending-card
 // interaction (deck-prim routing, draw gating, the stalled-draw
 // timeout) moves to the data script: the engine sends CARDW|type|key
@@ -871,10 +873,11 @@ uTouch(key id) {
         }
         gPlayers += [id, llKey2Name(id), START_MONEY, 0, 0, 1];
         sayC("joins", llKey2Name(id) + "|" + (string)playerCount());
-        // seat index = row / 6, the same index the renderer tints the
-        // pebble with; the data script turns it into a color name
-        tellC(id, "seatcolor",
-              (string)(llGetListLength(gPlayers) / 6 - 1));
+        // seat index = row / 6, the same index the renderer tints
+        // the pebble with; the data script turns it into a public
+        // "<name> has the X pebble." whisper
+        sayC("seatcolor", llKey2Name(id) + "|" +
+             (string)(llGetListLength(gPlayers) / 6 - 1));
         saveState();   // persist seated players (the UI reads the keys)
         sendSync();
         if (playerCount() >= MIN_PLAYERS)

@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.1
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -9,6 +9,8 @@
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
 
+// v0.9.1: seatcolor is a public whisper ("<name> has the X
+// pebble.", args name|index) instead of a private IM.
 // v0.9.0: takes over the pending-card interaction from the engine
 // (engine v0.9.10): owns the deck-prim link numbers (findDecks plus a
 // CHANGED_LINK handler), the card-wait state, the deck-touch routing,
@@ -395,10 +397,10 @@ string txt(string code, string args) {
                "the bank.";
     if (code == "seatcolor") {
         list cn = ["red", "blue", "green", "yellow"];
-        integer s = (integer)a0;
+        integer s = (integer)a1;
         if (s < 0 || s >= llGetListLength(cn))
-            return "You have been assigned a pebble.";
-        return "You have the " + llList2String(cn, s) + " pebble.";
+            return a0 + " has been assigned a pebble.";
+        return a0 + " has the " + llList2String(cn, s) + " pebble.";
     }
     if (code == "nodie")
         return "WARNING: inventory object \"Die\" (die script inside) " +
