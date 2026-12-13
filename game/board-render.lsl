@@ -1,10 +1,18 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.4
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.5
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.5: dice fix. After POOFALL the die keys are NULL, so a
+// DICEROLL that had to rez fresh dice dropped both DIE| commands on
+// the floor (the keys only bind later, in object_rez) and the dice
+// just snapped via FACE| at bind; one die did not visibly move at
+// all when the stored object already showed the rolled face. A roll
+// on fresh dice now queues the intent in gDiceRoll and fires DIE|
+// from object_rez at bind, so every roll tumbles. FACE| stays for
+// refresh binds.
 // v0.3.4: compile fix, same rule as v0.3.3. The object_rez
 // measurement lines used llList2Float(bb, 0).z: member access on a
 // call result (illegal) AND a type error, since llList2Float returns
@@ -57,7 +65,9 @@
 //   SYNCR        re-read the players/houses/dice keys and re-render
 //                everything: markers, pebble positions (with the
 //                occupancy nudges computed here), dice faces
-//   DICEROLL|d1|d2   tumble the bound dice to new values (animation)
+//   DICEROLL|d1|d2   tumble the dice to new values; dice rezzed by
+//                the roll itself tumble at bind, FACE| is for
+//                refresh binds
 //   RSTART       game on: arm the refresh cycle
 //   POOFALL      game over: remove everything, stop the cycle
 //   RELOAD       re-read the coords linkset data (sent by the Board
@@ -91,6 +101,7 @@ list gSeatColors = [<1.0, 0.25, 0.25>, <0.25, 0.5, 1.0>,
 integer gDialogCh;          // same formula as the engine: same object key
 list   gCoord;              // 40 root-relative space centers
 key    gDieK1 = NULL_KEY; key gDieK2 = NULL_KEY;
+integer gDiceRoll = FALSE;  // pending roll: fresh dice tumble at bind
 integer gDie1 = -1; integer gDie2 = -1;   // last shown faces
 list   gTokens;             // pebble key per seat, bound in object_rez
 list   gPbSeat; list gPbSpace; list gPbNudge;   // display cache for refresh
@@ -149,6 +160,7 @@ poofAll() {
     for (i = 0; i < llGetListLength(gMarkerKeys); i++)
         sendO(llList2Key(gMarkerKeys, i), "POOF");
     gTokens = []; gDieK1 = NULL_KEY; gDieK2 = NULL_KEY; gMarkerKeys = [];
+    gDiceRoll = FALSE;
 }
 // sweep the calibration check items (separate from the game objects)
 poofTests() {
@@ -352,9 +364,15 @@ handleCmd(string cmd) {
         poofTests();
         gDie1 = llList2Integer(f, 1);
         gDie2 = llList2Integer(f, 2);
-        diceEnsure();   // no dice yet? rez them; FACE| shows on bind
-        sendO(gDieK1, "DIE|" + (string)gDie1);
-        sendO(gDieK2, "DIE|" + (string)gDie2);
+        if (gDieK1 == NULL_KEY) {
+            // fresh dice: the keys bind later in object_rez, so the
+            // DIE| tumble is queued and fired from there
+            gDiceRoll = TRUE;
+            diceEnsure();
+        } else {
+            sendO(gDieK1, "DIE|" + (string)gDie1);
+            sendO(gDieK2, "DIE|" + (string)gDie2);
+        }
         memSay("roll");
         return;
     }
@@ -399,15 +417,25 @@ default {
             list bb = llGetBoundingBox(id);
             vector bbMin = llList2Vector(bb, 0);
             if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
-            if (gDie1 >= 1) llRegionSayTo(id, gDialogCh,
-                "FACE|" + (string)gDie1);
+            if (gDie1 >= 1) {
+                // a pending roll tumbles fresh dice instead of snapping
+                if (gDiceRoll) llRegionSayTo(id, gDialogCh,
+                    "DIE|" + (string)gDie1);
+                else llRegionSayTo(id, gDialogCh,
+                    "FACE|" + (string)gDie1);
+            }
         } else if (tag == "die2") {
             gDieK2 = id;
             list bb = llGetBoundingBox(id);
             vector bbMin = llList2Vector(bb, 0);
             if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
-            if (gDie2 >= 1) llRegionSayTo(id, gDialogCh,
-                "FACE|" + (string)gDie2);
+            if (gDie2 >= 1) {
+                if (gDiceRoll) llRegionSayTo(id, gDialogCh,
+                    "DIE|" + (string)gDie2);
+                else llRegionSayTo(id, gDialogCh,
+                    "FACE|" + (string)gDie2);
+            }
+            gDiceRoll = FALSE;   // the fresh pair is fully bound
         } else if (llSubStringIndex(tag, "seat") == 0) {
             integer slot = (integer)llDeleteSubString(tag, 0, 3);
             while (llGetListLength(gTokens) <= slot) gTokens += [NULL_KEY];

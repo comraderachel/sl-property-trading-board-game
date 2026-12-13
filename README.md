@@ -29,7 +29,7 @@ Two folders: `game/` holds the scripts that run the game (the four board scripts
 | `game/board-data.lsl` | Board root prim, SECOND script named "Board Data" | Two jobs in one script: reads the Board Data notecard at every boot and seeds the title, jail name, deed table and card decks into linkset data, and owns everything resident-facing: dialog and admin listens, all menus and dialogs, every narration sentence template (rendered from the engine's message codes), the touch relay and the calibration capture. Deeds and Dump State presses are forwarded to the banker |
 | `game/board-banker.lsl` | Board root prim, THIRD script named "Board Banker" | The bank: draws Fate and Community Fund cards (whispering them and returning the effect to the engine), whispers the Status list, IMs the Deeds list, prints the owner Dump State, and runs the property auctions |
 | `game/board-render.lsl` | Board root prim, FOURTH script named "Board Renderer" | Owns everything visual: temp-rezzed dice, pebbles, house/hotel markers, coordinate math, the 45 s refresh cycle, object binding |
-| `game/die.lsl` | The "Die" inventory object | Tumbles on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
+| `game/die.lsl` | The "Die" inventory object | Keyframed tumble on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct |
 | `game/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
 | `game/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
 | `setup/probe.lsl` | Dev tool, root prim, temporary | 40-space calibration probe: captures board-space centers into linkset data |
@@ -59,7 +59,7 @@ Two folders: `game/` holds the scripts that run the game (the four board scripts
 
 ## Status
 
-Early alpha, not fully tested; see the notice at the top. Engine v0.9.8, data+UI v0.8.9, banker v0.1.1, renderer v0.3.1, die v0.2.1, pebble v0.2.3, marker v0.3.1. Script memory is the reason for the split: the engine exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out; the banker split later took the card draws, state prints and the auction machine off the data/UI script, which was the second-tightest budget. Measured in world the engine boots with roughly 3.5 KB free and sits near 2 KB mid-game; the project watches for it approaching 1500 bytes free before cutting features. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
+Early alpha, not fully tested; see the notice at the top. Engine v0.9.11, data+UI v0.9.1, banker v0.1.1, renderer v0.3.5, die v0.3.0, pebble v0.2.3, marker v0.3.1. Script memory is the reason for the split: the engine exceeded the 64 KB Mono budget three times at save before the tables, the rendering layer and the interaction layer were each moved out; the banker split later took the card draws, state prints and the auction machine off the data/UI script, which was the second-tightest budget. Measured in world the engine boots with roughly 3.5 KB free and sits near 2 KB mid-game; the project watches for it approaching 1500 bytes free before cutting features. Rent ladders are price/10 placeholders pending real rent tables, and five deed prices still need verification against the board art.
 
 Contact in world: rachel.possum
 
