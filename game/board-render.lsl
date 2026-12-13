@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.0
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.1
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,10 +15,10 @@
 // RELOAD, CALSHOW. Boot asks the engine on num 7402 (RQ) for a
 // re-render. The Die/Pebble/Marker objects take DIE| FACE| MOVE|
 // COLOR| POOF on the board dialog channel.
-// v0.4.0: per-die ensure (one dead die no longer silences the other),
-// fresh-bound temp objects are re-seated flush via MOVE| using their
-// measured bounding box (fixes sunk dice / floating pebble on first
-// placement), DICEROLL tumbles whichever dice are bound. Full
+// v0.4.1: renderAll re-sends the seat COLOR| with every MOVE| (the
+// bind-time COLOR| races the pebble's listen registration, so pebbles
+// sometimes stayed default white). v0.4.0: per-die ensure, flush
+// re-seat via MOVE| at bind, DICEROLL tumbles bound dice. Full
 // changelog: repo commit history and the project canvas.
 // ============================================================================
 
@@ -331,6 +331,11 @@ renderAll() {
                 vector pos = spacePos(space, nudge);
                 pos.z += gPbDz;
                 sendO(tok, "MOVE|" + (string)pos);
+                // re-assert the tint every render: the bind-time
+                // COLOR| can be lost to the on_rez/object_rez race
+                if (i < llGetListLength(gSeatColors))
+                    sendO(tok, "COLOR|" +
+                        (string)llList2Vector(gSeatColors, i));
             }
         }
     }

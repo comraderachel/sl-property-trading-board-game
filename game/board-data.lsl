@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.4
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.5
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,9 +15,10 @@
 // pending-card interaction (CARDW/TICK on 7403, answers EV|CARD or
 // EV|TIMEOUT on 7404); owns the deck prims. Channels: 7401 -> renderer,
 // 7403 -> data, 7404 -> engine, 7405 engine -> banker.
-// v0.9.4: showWin rate-limits llDialog to one window per avatar per
-// 3 s (throttle guard; a skipped window re-opens by touching the
-// board). Full changelog: repo commit history and the project canvas.
+// v0.9.5: buy window's second button relabeled Pass -> Auction (it
+// starts an auction). v0.9.4: showWin rate-limits llDialog to one
+// window per avatar per 3 s. Full changelog: repo commit history
+// and the project canvas.
 // ============================================================================
 
 string  NOTE = "Board Data";   // notecard name in the root inventory
@@ -433,7 +434,7 @@ handleCmd(string cmd) {
             list p = llParseString2List(dt, [","], []);
             dt = "Buy " + llList2String(p, 0) + " for L$" +
                  llList2String(p, 1) + "?";
-            b = ["Buy", "Pass"];
+            b = ["Buy", "Auction"];
         } else if (gCtx == "owner") {
             dt = titleName() + " owner menu";
         } else if (gCtx == "join") {
@@ -525,7 +526,7 @@ press(key id, string msg) {
         else if (msg == "Start") sendE("EV|START|" + (string)id + "|");
     } else if (gCtx == "buy") {
         if (msg == "Buy") sendE("EV|BUY|" + (string)id + "|");
-        else if (msg == "Pass") sendE("EV|PASS|" + (string)id + "|");
+        else if (msg == "Auction") sendE("EV|PASS|" + (string)id + "|");
     } else if (gCtx == "owner") {
         if (msg == "Dump State") {
             llMessageLinked(LINK_THIS, 7405, "DUMP", "");
