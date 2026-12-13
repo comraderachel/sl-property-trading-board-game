@@ -1,10 +1,13 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.3: compile fix. LSL forbids component access on a call result
+// (llGetScale().z is invalid syntax); dieSpot and calShow now read
+// the vector into a local before using .z.
 // v0.3.2: compile fix. renderAll's move path still used the old
 // PEBBLE_DZ constant, which the v0.3.0 measured-geometry pass
 // renamed to gPbDz, so the script could not compile.
@@ -151,7 +154,8 @@ poofTests() {
 // sits flush on the board top surface (root scale z / 2 minus the
 // die bounding-box bottom)
 vector dieSpot(float x) {
-    float dz = llGetScale().z / 2 - gDieMinZ;
+    vector rsc = llGetScale();
+    float dz = rsc.z / 2 - gDieMinZ;
     return llGetRootPosition() + <x, 0.0, dz> * llGetRootRotation();
 }
 // calibration check: one of each temp item, rezzed where the real ones
@@ -159,7 +163,9 @@ vector dieSpot(float x) {
 // The owner sees size, tint and seating; the next game render sweeps
 // the items (they also fade on the normal temp sweep)
 calShow() {
-    float top = llGetRootPosition().z + llGetScale().z / 2;
+    vector rp = llGetRootPosition();
+    vector rs = llGetScale();
+    float top = rp.z + rs.z / 2;
     if (llGetInventoryType("Player Pebble") == INVENTORY_OBJECT) {
         gRezQueue += ["testpb"];
         vector p = spacePos(0, 0);
