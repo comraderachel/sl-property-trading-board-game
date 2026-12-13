@@ -1,10 +1,31 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.5.3: Prim Equivalency forcing, from the two forum threads on
+// this exact error. The mechanism, confirmed against the wiki page
+// and both threads: the complexity error fires when the LINKSET IS
+// NOT IN THE PRIM EQUIVALENCY SYSTEM. A plain legacy prim (physics
+// shape Prim, no materials, no mesh) is refused KFM no matter how
+// light it is; mesh objects always qualify. Convex hull is the
+// usual fix, and a blank specular MAP (materials entry) also
+// forces a legacy prim into the PE system even with the physics
+// shape left as Prim (thread-verified twice: "blank texture, grey
+// 64,64,64 color" fixed a plain cube). The 14:33/14:34 field test
+// was still v0.5.1, whose single PRIM_LINK_TARGET+LINK_ALL_CHILDREN
+// call may never have applied the root's convex hull at all. This
+// version stacks both scriptable fixes: the split shape calls
+// (v0.5.2) PLUS a blank specular map on every face (gloss 0,
+// environment 0, dark grey - visually nil), then verifies and
+// reports: shapes per link, the object's physics cost, and whether
+// the specular map actually took. If the report reads healthy and
+// Test Roll STILL errors, the prim itself is in a messed-up state
+// (a forum veteran's call): re-rez a fresh copy of the die, or
+// one build-tool edit of its physics shape, which persists through
+// take-to-inventory.
 // v0.5.2: KFM complexity diagnostic. The 14:31 field test: the die
 // booted setup mode (kfmSetup ran at 14:30), Test Roll STILL failed
 // with "Does your linkset exceed the complexity limit for
@@ -180,9 +201,16 @@ kfmSetup() {
         [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_CONVEX]);
     llSetLinkPrimitiveParamsFast(LINK_ALL_CHILDREN,
         [PRIM_PHYSICS_SHAPE_TYPE, PRIM_PHYSICS_SHAPE_NONE]);
+    // and force the Prim Equivalency system itself: a blank
+    // specular map is a materials entry, which puts a legacy prim
+    // into the mesh LI path even when its physics shape stays
+    // Prim (forum-verified fix for this exact error)
+    llSetPrimitiveParams([PRIM_SPECULAR, ALL_SIDES,
+        TEXTURE_BLANK, <1.0, 1.0, 0.0>, ZERO_VECTOR, 0.0,
+        <0.25, 0.25, 0.25>, 0, 0]);
     // read back the shapes: the root must be Convex, every child
-    // must be None, and the object's physics cost must stay under
-    // 64 for keyframed motion to start
+    // must be None, the object's physics cost must stay under 64,
+    // and the specular map must have actually taken
     integer n = llGetNumberOfPrims();
     integer badKids = 0;
     integer i;
@@ -195,10 +223,15 @@ kfmSetup() {
     integer rootSh = llList2Integer(rs, 0);
     float pc = llList2Float(
         llGetObjectDetails(llGetKey(), [OBJECT_PHYSICS_COST]), 0);
+    list spc = llGetPrimitiveParams([PRIM_SPECULAR, 0]);
+    string spOn = "OFF (materials did not take)";
+    if (llList2String(spc, 0) == TEXTURE_BLANK)
+        spOn = "on";
     llOwnerSay("KFM setup: physics cost " + (string)pc +
                " (keyframing needs under 64), root shape " +
                shapeName(rootSh) + ", " + (string)badKids +
-               " of " + (string)(n - 1) + " child prims still solid");
+               " of " + (string)(n - 1) + " child prims still solid" +
+               ", materials " + spOn);
     if (pc > 64.0)
         llOwnerSay("This die object is too heavy for keyframed " +
                    "motion even after the setup. It needs a one-" +
