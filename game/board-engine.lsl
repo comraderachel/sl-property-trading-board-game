@@ -1,10 +1,18 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.9
+// SECOND LIFE PROPERTY TRADING BOARD GAME - GAME ENGINE  v0.9.10
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.9.10: second boot-fit cut, structural. The pending-card
+// interaction (deck-prim routing, draw gating, the stalled-draw
+// timeout) moves to the data script: the engine sends CARDW|type|key
+// on landing and TICK when the turn timer fires; the data script
+// draws a pending card itself or answers EV|TIMEOUT. The engine
+// loses findDecks, the deck globals and all card-wait state; the
+// turntimeout/nobanker narration moved with them. Plus: toJail
+// helper, unified SAYC/TELLC/OWNC tails, inline hasBanker.
 // v0.9.9: boot-fit slimming pass. The v0.9.7 auction mediation
 // pushed the compiled script past the 64 KB budget: it saved clean
 // but died with Stack-Heap Collision at load, before the first MEM
@@ -118,13 +126,17 @@
 //                             player menu), SYNC (UI re-reads the
 //                             players/cur/ingame keys for its mirror),
 //                             STATUS (UI prints players from its mirror),
-//                             DRAW|deck|key (UI draws that deck and
-//                             returns the effect as EV|CARD)
+//                             CARDW|type|key (a card draw is pending;
+//                             the data script owns the deck routing),
+//                             TICK (turn timer ran out: the data script
+//                             draws a pending card or answers
+//                             EV|TIMEOUT)
 //   num 7405  engine -> banker  DRAW|deck|key, STATUS|key,
 //                             DEEDS|key, DUMP, AUCT|space, AUCTSTOP
 //   num 7404  UI -> engine  EV|sem|key|arg
 //                             (interpreted dialog press; sem CARD applies
-//                             a drawn card's effect), TOUCH|link|key,
+//                             a drawn card's effect, sem TIMEOUT passes
+//                             the turn), TOUCH|link|key,
 //                             SYNCQ (re-send the mirror)
 // The engine reads table rows on demand with llLinksetDataRead and
 // waits at boot until the data is present. With the UI script absent
@@ -179,18 +191,11 @@ list   gHouses;        // spaceIdx|count pairs
 integer gDie1 = -1; integer gDie2 = -1;  // last dice VALUES (objects: renderer)
 integer gDoublesCount = 0;
 
-// card-draw wait: set when a player lands on a card space; the Board UI
-// script draws when the player touches the matching deck prim and the
-// effect returns as EV|CARD. If TURN_TIMEOUT is 0 a stalling player can
-// hold the table indefinitely, so leave the timeout on. Lost on script
-// reset: the resume path skips the card.
-integer DECK_NONE = 0;
-integer DECK_FATE = 1;
-integer DECK_FUND = 2;
-integer gCardWait = DECK_NONE; integer gCardRow = 0;
+// card draws: the data script owns the whole pending-card
+// interaction since v0.9.10 (deck routing, gates, the timeout draw);
+// the engine only hands over the landing as CARDW and the timer as
+// TICK, and applies the returned effect as EV|CARD.
 integer gAuctWait = 0;              // space + 1 while an auction runs
-integer gChanceLink = 0;   // deck prim link numbers (0 = not linked)
-integer gChestLink  = 0;
 
 // ---------- persistence (linkset data survives reset + region restart) ------
 string playersCsv() {
@@ -338,18 +343,17 @@ sendU(string cmd) {
 sendB(string cmd) {
     llMessageLinked(LINK_THIS, 7405, cmd, "");
 }
+// the data script's tail() parser reads fields by index, so a
+// trailing empty arg field is identical to no arg field
 sayC(string c, string a) {
-    if (a == "") sendU("SAYC|" + c);
-    else sendU("SAYC|" + c + "|" + a);
+    sendU("SAYC|" + c + "|" + a);
 }
 tellC(key id, string c, string a) {
     if (id == NULL_KEY) return;
-    if (a == "") sendU("TELLC|" + (string)id + "|" + c);
-    else sendU("TELLC|" + (string)id + "|" + c + "|" + a);
+    sendU("TELLC|" + (string)id + "|" + c + "|" + a);
 }
 ownC(string c, string a) {
-    if (a == "") sendU("OWNC|" + c);
-    else sendU("OWNC|" + c + "|" + a);
+    sendU("OWNC|" + c + "|" + a);
 }
 // free-memory checkpoint at major state changes (owner-only debug
 // aid); same "MEM <tag> <bytes>" format as the boot/ready lines
@@ -438,25 +442,6 @@ integer rentFor(integer space, integer roll) {
     return base;
 }
 
-// ---------- card deck buttons (the two standing card prims) ------------------
-findDecks() {
-    // deck prims by name substring, so any prim naming works as long as
-    // it contains "fate" / "fund" (case-insensitive)
-    gChanceLink = 0; gChestLink = 0;
-    integer i;
-    for (i = 2; i <= llGetNumberOfPrims(); i++) {
-        string n = llToLower(llGetLinkName(i));
-        if (llSubStringIndex(n, "fate") >= 0) gChanceLink = i;
-        else if (llSubStringIndex(n, "fund") >= 0) gChestLink = i;
-    }
-    if (gChanceLink == 0 || gChestLink == 0)
-        ownC("nodecks", "");
-}
-string deckKeyOf(integer d) {
-    if (d == DECK_FATE) return "chance";
-    return "chest";
-}
-
 // ---------- game flow -------------------------------------------------------
 beginTurn() {
     integer pRow = gCur;
@@ -530,10 +515,6 @@ endGame() {
     memSay("end");
 }
 
-// is the Board Banker script present? Cards and auctions need it.
-integer hasBanker() {
-    return llGetInventoryType("Board Banker") == INVENTORY_SCRIPT;
-}
 // how many players are still alive
 integer aliveCount() {
     integer n = 0;
@@ -567,12 +548,21 @@ dropPlayer(integer pRow, string code) {
 // gAuctWait holds the space and pauses the turn timeout meanwhile.
 // Without a banker, or with nobody to bid against, the turn just ends.
 startAuction(integer space) {
-    if (!hasBanker() || aliveCount() <= 1) {
+    // the banker script runs the auction; without it (or with nobody
+    // to bid against) the turn just ends
+    if (llGetInventoryType("Board Banker") != INVENTORY_SCRIPT ||
+        aliveCount() <= 1) {
         endTurn();
         return;
     }
     gAuctWait = space + 1;
     sendB("AUCT|" + (string)space);
+}
+// send a player to jail: park them on space 10 with the jail
+// counter and re-render
+toJail(integer pRow) {
+    gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+    syncR();
 }
 landOn(integer pRow, integer space, integer roll) {
     key pid = llList2Key(gPlayers, pRow);
@@ -581,14 +571,9 @@ landOn(integer pRow, integer space, integer roll) {
     integer type = deedInt(space, 1);
     integer price = deedInt(space, 2);
     sayC("lands", nm + "|" + nmS);
-    if (type == T_CHANCE) {
-        gCardWait = DECK_FATE; gCardRow = pRow;
-        tellC(pid, "drawfate", "");
-        return;
-    }
-    if (type == T_CHEST) {
-        gCardWait = DECK_FUND; gCardRow = pRow;
-        tellC(pid, "drawfund", "");
+    if (type == T_CHANCE || type == T_CHEST) {
+        // the data script owns the pending-card interaction from here
+        sendU("CARDW|" + (string)type + "|" + (string)pid);
         return;
     }
     if (type == T_TAX) {
@@ -597,8 +582,7 @@ landOn(integer pRow, integer space, integer roll) {
         endTurn(); return;
     }
     if (type == T_GOTOJAIL) {
-        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-        syncR();
+        toJail(pRow);
         sayC("gotojail", "");
         endTurn(); return;
     }
@@ -650,8 +634,7 @@ applyCard(integer pRow, string eff) {
         moveLand(pRow, arg);
         return;
     } else if (verb == "jai") {
-        gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
-        syncR();
+        toJail(pRow);
         sayC("sentjail", "");
     } else if (verb == "bac") { // back3
         integer sp = llList2Integer(gPlayers, pRow+3) - 3;
@@ -688,15 +671,14 @@ doRoll(integer pRow) {
         gDoublesCount++;
         if (gDoublesCount >= 3) {
             sayC("doubles", "");
-            gPlayers = llListReplaceList(gPlayers, [10, JAIL_TURNS], pRow+3, pRow+4);
+            toJail(pRow);
             gDoublesCount = 0;
-            syncR(); endTurn(); return;
+            endTurn(); return;
         }
     } else gDoublesCount = 0;
     integer sp = llList2Integer(gPlayers, pRow+3) + d1 + d2;
-    integer passedGo = (sp >= 40);
-    sp = sp % 40;
-    if (passedGo) {
+    if (sp >= 40) {
+        sp -= 40;
         earn(pRow, GO_SALARY);
         sayC("go", llList2String(gPlayers, pRow+1) + "|" + (string)GO_SALARY);
     }
@@ -789,20 +771,19 @@ uEvent(key id, string sem, string arg) {
         if (llList2Integer(gPlayers, r+5) != 0) dropPlayer(r, "forfeits");
         return;
     }
+    // the data script's turn-timeout answer: no card was pending, so
+    // the turn passes (a pending card never reaches here; its draw
+    // resolves the turn through EV|CARD instead)
+    if (sem == "TIMEOUT") {
+        if (gInGame) endTurn();
+        return;
+    }
     integer pRow = findPlayer(id);
     if (pRow < 0 || !gInGame || pRow != gCur) {
         if (pRow >= 0) tellC(id, "notturn", "");
         return;
     }
-    if (sem == "ROLL") {
-        // a pending card draw is the only way on: the deck prim touch
-        // (blocks board touches, dialog Roll and die clicks alike)
-        if (gCardWait != DECK_NONE) {
-            tellC(id, "touchdeck", deckKeyOf(gCardWait));
-            return;
-        }
-        doRoll(pRow);
-    }
+    if (sem == "ROLL") doRoll(pRow);
     else if (sem == "STATUS") {
         sendB("STATUS|" + (string)id);
         sendMMain(id, pRow);
@@ -861,35 +842,11 @@ uEvent(key id, string sem, string arg) {
         endTurn();
     }
 }
-// touch relay: ln = link number (the UI runs calibration itself and
-// sends no position, so this is purely game routing)
-uTouch(integer ln, key id) {
+// touch relay (the data script routes the deck prims and the whole
+// pending-card interaction since v0.9.10; this is purely game routing)
+uTouch(key id) {
     if (gInGame) {
         integer pRow = findPlayer(id);
-        // the two standing deck prims are the card-draw buttons
-        if (ln == gChanceLink || ln == gChestLink) {
-            integer deck = DECK_FATE;
-            if (ln == gChestLink) deck = DECK_FUND;
-            if (gCardWait == DECK_NONE) {
-                tellC(id, "nocard", "");
-            } else if (deck != gCardWait) {
-                tellC(id, "wrongdeck", deckKeyOf(gCardWait));
-            } else if (pRow != gCardRow) {
-                tellC(id, "otherdraws", llList2String(gPlayers, gCardRow+1));
-            } else {
-                gCardWait = DECK_NONE;
-                sayC("draws", llList2String(gPlayers, pRow+1) + "|" +
-                     deckKeyOf(deck));
-                if (hasBanker())
-                    sendB("DRAW|" + deckKeyOf(deck) + "|" + (string)id);
-                else {
-                    // a missing banker cannot hang the turn on a card
-                    sayC("nobanker", "");
-                    endTurn();
-                }
-            }
-            return;
-        }
         if (pRow < 0) { tellC(id, "inprogress", ""); return; }
         if (llList2Integer(gPlayers, pRow+5) == 0) {
             tellC(id, "eliminated", "");
@@ -898,11 +855,6 @@ uTouch(integer ln, key id) {
         if (pRow != gCur) {
             // v0.9.6: out of turn, but the Leave option stays reachable
             uDialog("wait", id, llList2String(gPlayers, gCur+1));
-            return;
-        }
-        // while a draw is pending, the deck prim is the only way on
-        if (gCardWait != DECK_NONE) {
-            tellC(id, "touchdeck", deckKeyOf(gCardWait));
             return;
         }
         sendMMain(id, pRow);
@@ -939,7 +891,6 @@ tryBoot() {
     gBooted = TRUE;
     // the Board UI script owns the dialog channel (same object-key
     // formula in its own script); the engine never listens
-    findDecks();
     loadState();
     // the game rezzes these from inventory; warn early if missing
     list inv = ["Die", "nodie", "Player Pebble", "nopebble",
@@ -974,10 +925,6 @@ default {
         }
     }
     on_rez(integer p) { llResetScript(); }
-    changed(integer c) {
-        // re-find the deck buttons if the linkset is edited in place
-        if (c & CHANGED_LINK) findDecks();
-    }
     // renderer re-render request (num 7402) and UI input relay (7404)
     link_message(integer src, integer num, string str, key id) {
         if (num == 7402 && gBooted && gInGame) {
@@ -991,8 +938,7 @@ default {
                 uEvent((key)llList2String(f, 2), llList2String(f, 1),
                        llList2String(f, 3));
             else if (verb == "TOUCH")
-                uTouch((integer)llList2String(f, 1),
-                       (key)llList2String(f, 2));
+                uTouch((key)llList2String(f, 2));
             else if (verb == "SYNCQ") sendSync();
         }
     }
@@ -1005,27 +951,10 @@ default {
         if (gInGame && TURN_TIMEOUT > 0 && gTurnTick > 0 &&
             gAuctWait == 0) {
             gTurnTick--;
-            if (gTurnTick == 0) {
-                if (gCardWait != DECK_NONE) {
-                    // stalling on the deck prim cannot dodge the card:
-                    // the timeout draws it for the player instead; the
-                    // returning EV|CARD ends the turn
-                    integer deck = gCardWait;
-                    key who = llList2Key(gPlayers, gCardRow);
-                    gCardWait = DECK_NONE;
-                    sayC("cardtimeout", llList2String(gPlayers, gCur+1));
-                    if (hasBanker())
-                        sendB("DRAW|" + deckKeyOf(deck) + "|" +
-                              (string)who);
-                    else {
-                        sayC("nobanker", "");
-                        endTurn();
-                    }
-                } else {
-                    sayC("turntimeout", llList2String(gPlayers, gCur+1));
-                    endTurn();
-                }
-            }
+            // the data script owns the pending-card state, so it
+            // decides what a timeout means: draw the stalled card
+            // (the returning EV|CARD ends the turn) or pass the turn
+            if (gTurnTick == 0) sendU("TICK");
         }
     }
 }

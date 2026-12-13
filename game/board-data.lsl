@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.8.9
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.0
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -9,6 +9,14 @@
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
 
+// v0.9.0: takes over the pending-card interaction from the engine
+// (engine v0.9.10): owns the deck-prim link numbers (findDecks plus a
+// CHANGED_LINK handler), the card-wait state, the deck-touch routing,
+// the Roll / die / board gates while a draw is pending, and the
+// stalled-draw timeout (new CARDW and TICK verbs on 7403; EV|TIMEOUT
+// back on 7404 when no card was pending). SYNC clears any stale
+// pending draw, which also fixes the old engine bug where a forfeit
+// mid-draw left the next player gated on a dead man's card.
 // v0.8.8: the banker split. Card draws, Status, Deeds and Dump
 // State move to the new Board Banker script (num 7405); this
 // script forwards Deeds and Dump State presses to the banker
@@ -112,6 +120,10 @@ string  gCtx = "";         // which window is open (UI-side context)
 string  gPlCsv = "";       // players mirror from SYNC
 integer gCur = 0;          // current player row mirror
 integer gInGame = 0;      // game-running mirror
+integer gCardWait = 0;    // pending draw: 1 Fate, 2 Community Fund
+key    gCardPid = NULL_KEY; // the player who must draw
+integer gFateLink = 0;    // deck prim link numbers (0 = not linked)
+integer gFundLink = 0;
 integer gCalOn = FALSE;    // calibration capture running
 integer gCalIdx = 0;       // calibration points recorded
 list    gBuildNames;       // build window buttons (deed names)
@@ -414,6 +426,58 @@ string txt(string code, string args) {
 }
 
 // ---------- command parser ---------------------------------------------------
+// ---------- pending-card interaction (moved from the engine v0.9.10) ------
+// deck prims by name substring ("fate" / "fund"), case-insensitive
+findDecks() {
+    gFateLink = 0; gFundLink = 0;
+    integer i;
+    for (i = 2; i <= llGetNumberOfPrims(); i++) {
+        string n = llToLower(llGetLinkName(i));
+        if (llSubStringIndex(n, "fate") >= 0) gFateLink = i;
+        else if (llSubStringIndex(n, "fund") >= 0) gFundLink = i;
+    }
+    if (gFateLink == 0 || gFundLink == 0)
+        llOwnerSay(txt("nodecks", ""));
+}
+string deckKeyOf(integer d) {
+    if (d == 1) return "chance";
+    return "chest";
+}
+// the current player's display name from the mirror (gCur is the
+// engine's LIST index, so the row is gCur / 6)
+string curName() {
+    list r = llParseString2List(llList2String(
+        llParseString2List(gPlCsv, [";"], []), gCur / 6), [","], []);
+    return llList2String(r, 1);
+}
+// hand the pending draw to the banker, or skip the card when the
+// banker is absent (the empty effect ends the turn in the engine)
+drawCard() {
+    key who = gCardPid;
+    integer deck = gCardWait;
+    gCardWait = 0; gCardPid = NULL_KEY;
+    llWhisper(0, txt("draws", plField(who, 1) + "|" + deckKeyOf(deck)));
+    if (llGetInventoryType("Board Banker") == INVENTORY_SCRIPT)
+        llMessageLinked(LINK_THIS, 7405,
+                        "DRAW|" + deckKeyOf(deck) + "|" + (string)who, "");
+    else {
+        llWhisper(0, txt("nobanker", ""));
+        sendE("EV|CARD|" + (string)who + "|");
+    }
+}
+// a deck-prim touch while a game runs
+deckTouch(key id, integer ln) {
+    integer deck = 1;
+    if (ln == gFundLink) deck = 2;
+    if (gCardWait == 0)
+        llInstantMessage(id, txt("nocard", ""));
+    else if (deck != gCardWait)
+        llInstantMessage(id, txt("wrongdeck", deckKeyOf(gCardWait)));
+    else if (id != gCardPid)
+        llInstantMessage(id, txt("otherdraws", plField(gCardPid, 1)));
+    else drawCard();
+}
+
 handleCmd(string cmd) {
     list f = llParseString2List(cmd, ["|"], []);
     string verb = llList2String(f, 0);
@@ -463,17 +527,50 @@ handleCmd(string cmd) {
                 (integer)llList2String(f, 3));
         return;
     }
+    if (verb == "CARDW") {
+        // engine: the current player landed on a card space; own the
+        // pending draw until the deck is touched or the turn ends
+        gCardPid = (key)llList2String(f, 2);
+        if ((integer)llList2String(f, 1) == 3) {
+            gCardWait = 1;
+            llInstantMessage(gCardPid, txt("drawfate", ""));
+        } else {
+            gCardWait = 2;
+            llInstantMessage(gCardPid, txt("drawfund", ""));
+        }
+        return;
+    }
+    if (verb == "TICK") {
+        // the engine's turn timer ran out: a pending card is drawn for
+        // the stalling player (its effect ends the turn); otherwise the
+        // turn passes
+        if (gCardWait != 0) {
+            llWhisper(0, txt("cardtimeout", plField(gCardPid, 1)));
+            drawCard();
+        } else {
+            llWhisper(0, txt("turntimeout", curName()));
+            sendE("EV|TIMEOUT||");
+        }
+        return;
+    }
     if (verb == "SYNC") {
         gPlCsv = llLinksetDataRead("players");
         gCur = (integer)llLinksetDataRead("cur");
         gInGame = (integer)llLinksetDataRead("ingame");
+        // a new turn can never inherit a pending card draw
+        gCardWait = 0; gCardPid = NULL_KEY;
         return;
     }
 }
 // interpret the open window's press into a semantic event
 press(key id, string msg) {
     if (gCtx == "main") {
-        if (msg == "Roll") sendE("EV|ROLL|" + (string)id + "|");
+        if (msg == "Roll") {
+            // a pending card draw is the only way on
+            if (gCardWait != 0)
+                llInstantMessage(id, txt("touchdeck", deckKeyOf(gCardWait)));
+            else sendE("EV|ROLL|" + (string)id + "|");
+        }
         else if (msg == "Leave") sendE("EV|LEAVE|" + (string)id + "|");
         else if (msg == "Build") openBuild(id);
         else if (msg == "Status") sendE("EV|STATUS|" + (string)id + "|");
@@ -638,9 +735,14 @@ default {
         // 3. start the notecard read (async; the dataserver event
         // finishes it and seeds the tables)
         ncStart();
+        findDecks();
         memSay("boot");
     }
     on_rez(integer p) { llResetScript(); }
+    changed(integer c) {
+        // re-find the deck buttons if the linkset is edited in place
+        if (c & CHANGED_LINK) findDecks();
+    }
     // the notecard reader: one line per callback, EOF ends the read
     dataserver(key query_id, string data) {
         if (query_id != gNcQid) return;
@@ -660,8 +762,13 @@ default {
         if (ch == gObjCh) {
             if (llSubStringIndex(msg, "ROLLME|") == 0 &&
                 llGetAgentSize(id) == ZERO_VECTOR &&
-                llGetOwnerKey(id) == llGetOwner())
-                sendE("EV|ROLL|" + llDeleteSubString(msg, 0, 6) + "|");
+                llGetOwnerKey(id) == llGetOwner()) {
+                // a pending card draw is the only way on
+                if (gCardWait != 0)
+                    llInstantMessage((key)llDeleteSubString(msg, 0, 6),
+                                     txt("touchdeck", deckKeyOf(gCardWait)));
+                else sendE("EV|ROLL|" + llDeleteSubString(msg, 0, 6) + "|");
+            }
             return;
         }
         // owner admin channel: forward every word to the engine
@@ -684,12 +791,17 @@ default {
         integer i;
         for (i = 0; i < n; i++) {
             key id = llDetectedKey(i);
+            integer ln = llDetectedLinkNumber(i);
             if (gCalOn && id == llGetOwner()) {
-                if (llDetectedLinkNumber(i) == LINK_ROOT)
-                    calPoint(llDetectedTouchPos(i));
+                if (ln == LINK_ROOT) calPoint(llDetectedTouchPos(i));
+            } else if (gInGame && (ln == gFateLink || ln == gFundLink)) {
+                // the deck prims are the card-draw buttons
+                deckTouch(id, ln);
+            } else if (gInGame && gCardWait != 0 && id == gCardPid) {
+                // a pending draw is the only way on
+                llInstantMessage(id, txt("touchdeck", deckKeyOf(gCardWait)));
             } else {
-                sendE("TOUCH|" + (string)llDetectedLinkNumber(i) + "|" +
-                      (string)id);
+                sendE("TOUCH|" + (string)ln + "|" + (string)id);
             }
         }
     }
