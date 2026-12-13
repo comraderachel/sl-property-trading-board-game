@@ -1,10 +1,15 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.6
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.7
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.7: lone-pebble centering fix. seatOffset returned a corner
+// nudge even for occupancy slot 0, so the FIRST (and usually only)
+// pebble on a space sat about 6 cm diagonally off the calibrated
+// point on every space. Slot 0 is now exactly the calibrated touch
+// point; slots 1-3 keep the distinct corner nudges.
 // v0.3.6: floating status line. llSetText above the board shows every
 // ALIVE player's name and money, with the current player's entry
 // marked "(turn)": "Alice L$1500 | Bob L$1440 (turn) | ...". It is
@@ -143,10 +148,10 @@ loadCoords() {
 // per-slot nudge so up to 4 tokens on one space do not overlap; this
 // script computes the occupancy index from the players key itself
 vector seatOffset(integer slot) {
+    if (slot == 0) return ZERO_VECTOR;
     if (slot == 1) return <-0.06, 0.06, 0>;
     if (slot == 2) return <0.06, -0.06, 0>;
-    if (slot == 3) return <-0.06, -0.06, 0>;
-    return <0.06, 0.06, 0>;
+    return <-0.06, -0.06, 0>;
 }
 vector spacePos(integer space, integer nudge) {
     if (llGetListLength(gCoord) != 40) return llGetRootPosition();
