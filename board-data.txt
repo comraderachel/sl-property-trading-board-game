@@ -52,9 +52,9 @@ d|Perry Playground|0|100|2
 d|Zendo Board|0|120|2
 d|Visiting the Cornfield|7|0|0
 d|Perry Arcade|0|160|4
-d|Electric Stabilizer|2|200|0
 d|Clara Public Cabins|0|140|4
 d|Forgotten Shack|0|140|4
+d|Electrical Field Stabilizer|2|200|0
 d|Linden Bell|1|150|0
 d|Amphitheatre|0|180|5
 d|Community Fund|4|0|0

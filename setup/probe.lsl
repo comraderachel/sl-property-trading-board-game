@@ -1,10 +1,16 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - PROBE  v0.2.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - PROBE  v0.2.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.2.3: expected-names fix for the pink stretch, from the 2026-12-13
+// calibration pass: the art runs the pink trio CONSECUTIVELY after the
+// Cornfield corner (Perry Arcade, Clara Public Cabins, Forgotten Shack)
+// with the utility last, before Linden Bell; the utility also matches
+// the printed name "Electrical Field Stabilizer". Spaces 11-14 updated;
+// no functional changes.
 // v0.2.2: relicensed to MPL-2.0 (was GPL-3.0) and retitled from the
 // Luskwood Board instance name to the generic game name. No
 // functional changes.
@@ -65,10 +71,10 @@ list gNames = [
     "?? light blue property",                          // 8
     "?? light blue property",                          // 9
     "Just Visiting",                                   // 10
-    "?? property",                                     // 11
-    "Electric Stabilizer (utility)",                   // 12
-    "?? property",                                     // 13
-    "?? property",                                     // 14
+    "Perry Arcade (pink)",                             // 11
+    "Clara Public Cabins (pink)",                      // 12
+    "Forgotten Shack (pink)",                          // 13
+    "Electrical Field Stabilizer (utility)",           // 14
     "?? station",                                      // 15
     "Amphitheatre (orange)",                           // 16
     "Community Chest",                                 // 17
