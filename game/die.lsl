@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.4
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DIE  v0.5.5
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -19,8 +19,10 @@
 // Prim Equivalency system: kfmSetup sets root Convex, children None
 // and adds a blank specular map (materials entry), then verifies and
 // reports physics cost and shapes. No `continue`, no forward refs.
-// v0.5.4: header notes summarized, no functional changes. Full
-// changelog: repo commit history and the project canvas.
+// v0.5.5: game mode takes MOVE|<pos> (the renderer re-seats a freshly
+// bound die flush on the board using its measured bounding box); the
+// owner menu dialog is rate-limited against the llDialog throttle.
+// Full changelog: repo commit history and the project canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
@@ -28,6 +30,7 @@ integer gCh = 0;
 integer gMapper = FALSE;   // hand-rezzed: owner setup mode
 integer gHandMode = 0;     // hand-rez sub-mode: 0 menu, 1 mapping, 2 test
 integer gRez = 0;          // on_rez ran this boot (before state_entry)
+integer gMenuT = 0;        // last owner-menu dialog time (throttle guard)
 
 // the six canonical face axes, index 0..5: -x +x -y +y -z +z. The
 // mapper snaps every touched face normal to one of these; the object
@@ -449,7 +452,7 @@ handBoot() {
     kfmSetup();   // test rolls run the real KFM path
     llListen(1, "", llGetOwner(), "");
     llListen(2, "", llGetOwner(), "");   // menu dialog channel
-    llOwnerSay("Die v0.5.4 setup mode. Touch the die for the " +
+    llOwnerSay("Die v0.5.5 setup mode. Touch the die for the " +
                "owner menu: Map Faces or Test Roll. Say /1 " +
                "help for commands.");
 }
@@ -550,6 +553,9 @@ default {
             }
             if (msg == "menu") {
                 gHandMode = 0;
+                integer now = llGetUnixTime();
+                if (now - gMenuT < 3) return;   // llDialog throttle guard
+                gMenuT = now;
                 llDialog(llGetOwner(),
                     "Die setup: map the pip faces, or test the roll " +
                     "and tune its motion before it goes in the game.",
@@ -609,6 +615,10 @@ default {
             tumble(v);
         } else if (llSubStringIndex(msg, "FACE|") == 0) {
             showFace((integer)llDeleteSubString(msg, 0, 4));
+        } else if (llSubStringIndex(msg, "MOVE|") == 0) {
+            // re-seat (used right after bind to sit flush on the board)
+            vector p = (vector)llDeleteSubString(msg, 0, 4);
+            if (p != ZERO_VECTOR) llSetPos(p);
         } else if (msg == "POOF") llDie();
     }
     touch_start(integer n) {
@@ -617,7 +627,10 @@ default {
             for (i = 0; i < n; i++) {
                 if (llDetectedKey(i) != llGetOwner()) return;
                 if (gHandMode == 0) {
-                    // owner setup menu
+                    // owner setup menu (rate-limited: llDialog throttle)
+                    integer now = llGetUnixTime();
+                    if (now - gMenuT < 3) return;
+                    gMenuT = now;
                     llDialog(llGetOwner(),
                         "Die setup: map the pip faces, or test the " +
                         "roll and tune its motion before it goes in " +

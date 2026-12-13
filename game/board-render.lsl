@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.9
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.0
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,7 +15,10 @@
 // RELOAD, CALSHOW. Boot asks the engine on num 7402 (RQ) for a
 // re-render. The Die/Pebble/Marker objects take DIE| FACE| MOVE|
 // COLOR| POOF on the board dialog channel.
-// v0.3.9: header notes summarized, no functional changes. Full
+// v0.4.0: per-die ensure (one dead die no longer silences the other),
+// fresh-bound temp objects are re-seated flush via MOVE| using their
+// measured bounding box (fixes sunk dice / floating pebble on first
+// placement), DICEROLL tumbles whichever dice are bound. Full
 // changelog: repo commit history and the project canvas.
 // ============================================================================
 
@@ -44,6 +47,7 @@ list   gPbSeat; list gPbSpace; list gPbNudge;   // display cache for refresh
 string gMarkerCsv = "";     // last marker render, cached for refresh
 list   gMarkerKeys;         // live house/hotel keys (POOF targets)
 list   gRezQueue;           // bind tags in rez order
+list   gRezPos;             // base rez pos (pre-flush-z) per queued tag
 integer gTempStamp = 0;     // unix time of the last temp rebuild
 integer gRunning = FALSE;   // a game is on: keep the refresh cycle
 // measured geometry (llGetBoundingBox at bind time); the defaults are
@@ -97,6 +101,7 @@ poofAll() {
         sendO(llList2Key(gMarkerKeys, i), "POOF");
     gTokens = []; gDieK1 = NULL_KEY; gDieK2 = NULL_KEY; gMarkerKeys = [];
     gDiceRoll = FALSE;
+    gRezQueue = []; gRezPos = [];
 }
 // sweep the calibration check items (separate from the game objects)
 poofTests() {
@@ -105,7 +110,12 @@ poofTests() {
 }
 // a die spot: x/y from the tunable, z computed so the MEASURED die
 // sits flush on the board top surface (root scale z / 2 minus the
-// die bounding-box bottom)
+// die bounding-box bottom, which is local to the die root prim)
+vector dieBase(float x) {
+    vector rsc = llGetScale();
+    return llGetRootPosition() +
+           <x, 0.0, rsc.z / 2> * llGetRootRotation();
+}
 vector dieSpot(float x) {
     vector rsc = llGetScale();
     float dz = rsc.z / 2 - gDieMinZ;
@@ -123,6 +133,7 @@ calShow() {
         gRezQueue += ["testpb"];
         vector p = spacePos(0, 0);
         if (llGetListLength(gCoord) != 40) p.z = top;
+        gRezPos += [p];
         p.z += gPbDz;
         llRezObject("Player Pebble", p, ZERO_VECTOR,
                     llGetRootRotation(), gDialogCh);
@@ -131,12 +142,14 @@ calShow() {
         gRezQueue += ["testmk"];
         vector m = spacePos(1, 0) + <-0.3, 0.25, 0>;
         if (llGetListLength(gCoord) != 40) m.z = top;
+        gRezPos += [m];
         m.z += gMkDz;
         llRezObject("Marker", m, ZERO_VECTOR,
                     llGetRootRotation(), gDialogCh);
     }
     if (llGetInventoryType("Die") == INVENTORY_OBJECT) {
         gRezQueue += ["testdie"];
+        gRezPos += [dieBase(DICE_OFF1.x)];
         llRezObject("Die", dieSpot(DICE_OFF1.x), ZERO_VECTOR,
                     llGetRootRotation(), gDialogCh);
     }
@@ -160,18 +173,27 @@ rezPebbleAt(integer seat, integer space, integer nudge) {
     if (old != NULL_KEY) sendO(old, "POOF");   // never duplicate a pebble
     gRezQueue += ["seat" + (string)seat];
     vector pos = spacePos(space, nudge);
+    gRezPos += [pos];
     pos.z += gPbDz;              // measured at bind: - bounding-box min z
     llRezObject("Player Pebble", pos, ZERO_VECTOR,
                 llGetRootRotation(), gDialogCh);
 }
+// rez whichever dice are missing; one dead die must not silence the
+// other (v0.4.0: was "both or neither")
 diceEnsure() {
     if (llGetInventoryType("Die") != INVENTORY_OBJECT) return;
-    if (gDieK1 != NULL_KEY || gDieK2 != NULL_KEY) return; // already live
-    gRezQueue += ["die1", "die2"];
-    llRezObject("Die", dieSpot(DICE_OFF1.x), ZERO_VECTOR,
-                llGetRootRotation(), gDialogCh);
-    llRezObject("Die", dieSpot(DICE_OFF2.x), ZERO_VECTOR,
-                llGetRootRotation(), gDialogCh);
+    if (gDieK1 == NULL_KEY) {
+        gRezQueue += ["die1"];
+        gRezPos += [dieBase(DICE_OFF1.x)];
+        llRezObject("Die", dieSpot(DICE_OFF1.x), ZERO_VECTOR,
+                    llGetRootRotation(), gDialogCh);
+    }
+    if (gDieK2 == NULL_KEY) {
+        gRezQueue += ["die2"];
+        gRezPos += [dieBase(DICE_OFF2.x)];
+        llRezObject("Die", dieSpot(DICE_OFF2.x), ZERO_VECTOR,
+                    llGetRootRotation(), gDialogCh);
+    }
 }
 renderMarkersFrom(string csv) {
     integer i;
@@ -189,8 +211,9 @@ renderMarkersFrom(string csv) {
         for (k = 0; k < n; k++) {
             if (k == 4) gRezQueue += ["hotel"];
             else gRezQueue += ["house"];
-            vector pos = spacePos(space, 0) +
-                         <0.2*(k%4) - 0.3, 0.25, gMkDz>;
+            vector pos = spacePos(space, 0) + <0.2*(k%4) - 0.3, 0.25, 0>;
+            gRezPos += [pos];
+            pos.z += gMkDz;
             llRezObject("Marker", pos, ZERO_VECTOR,
                         llGetRootRotation(), gDialogCh);
         }
@@ -329,15 +352,12 @@ handleCmd(string cmd) {
         poofTests();
         gDie1 = llList2Integer(f, 1);
         gDie2 = llList2Integer(f, 2);
-        if (gDieK1 == NULL_KEY) {
-            // fresh dice: the keys bind later in object_rez, so the
-            // DIE| tumble is queued and fired from there
-            gDiceRoll = TRUE;
-            diceEnsure();
-        } else {
+        diceEnsure();
+        if (gDieK1 != NULL_KEY && gDieK2 != NULL_KEY) {
             sendO(gDieK1, "DIE|" + (string)gDie1);
             sendO(gDieK2, "DIE|" + (string)gDie2);
-        }
+            gDiceRoll = FALSE;
+        } else gDiceRoll = TRUE;   // late-bound dice tumble at bind
         memSay("roll");
         return;
     }
@@ -373,81 +393,74 @@ default {
         memSay("boot");
     }
     on_rez(integer p) { llResetScript(); }
-    // bind freshly rezzed temp objects, in rez order (gRezQueue tags)
+    // bind freshly rezzed temp objects, in rez order (gRezQueue tags).
+    // v0.4.0: every bind measures the object's LOCAL bounding-box bottom
+    // (llGetBoundingBox is relative to the object root prim) and re-seats
+    // it flush with a MOVE|, so even the first placement sits right
     object_rez(key id) {
         string tag = llList2String(gRezQueue, 0);
         gRezQueue = llDeleteSubList(gRezQueue, 0, 0);
-        if (tag == "die1") {
-            gDieK1 = id;
-            // v0.3.0: measure the die so its spot z is real, not assumed
+        vector rp = ZERO_VECTOR;
+        if (llGetListLength(gRezPos) > 0) {
+            rp = llList2Vector(gRezPos, 0);
+            gRezPos = llDeleteSubList(gRezPos, 0, 0);
+        }
+        if (tag == "die1" || tag == "die2" || tag == "testdie") {
+            float dx = DICE_OFF1.x;
+            if (tag == "die2") dx = DICE_OFF2.x;
+            if (tag == "die1") gDieK1 = id;
+            else if (tag == "die2") gDieK2 = id;
+            else gTestDie = id;
             list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
-            if (gDie1 >= 1) {
+            if (llGetListLength(bb) == 2) {
+                vector bbMin = llList2Vector(bb, 0);
+                gDieMinZ = bbMin.z;
+            }
+            // re-seat flush with the freshly measured bounding box
+            sendO(id, "MOVE|" + (string)dieSpot(dx));
+            if (tag == "testdie") { sendO(id, "FACE|6"); return; }
+            integer v = gDie1;
+            if (tag == "die2") v = gDie2;
+            if (v >= 1) {
                 // a pending roll tumbles fresh dice instead of snapping
-                if (gDiceRoll) llRegionSayTo(id, gDialogCh,
-                    "DIE|" + (string)gDie1);
-                else llRegionSayTo(id, gDialogCh,
-                    "FACE|" + (string)gDie1);
+                if (gDiceRoll) sendO(id, "DIE|" + (string)v);
+                else sendO(id, "FACE|" + (string)v);
             }
-        } else if (tag == "die2") {
-            gDieK2 = id;
-            list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
-            if (gDie2 >= 1) {
-                if (gDiceRoll) llRegionSayTo(id, gDialogCh,
-                    "DIE|" + (string)gDie2);
-                else llRegionSayTo(id, gDialogCh,
-                    "FACE|" + (string)gDie2);
+            if (tag == "die2" && gDieK1 != NULL_KEY)
+                gDiceRoll = FALSE;   // the fresh pair is fully bound
+        } else if (llSubStringIndex(tag, "seat") == 0 || tag == "testpb") {
+            integer slot = 0;
+            if (tag == "testpb") { gTestPb = id; slot = 0; }
+            else {
+                slot = (integer)llDeleteSubString(tag, 0, 3);
+                while (llGetListLength(gTokens) <= slot)
+                    gTokens += [NULL_KEY];
+                gTokens = llListReplaceList(gTokens, [id], slot, slot);
             }
-            gDiceRoll = FALSE;   // the fresh pair is fully bound
-        } else if (llSubStringIndex(tag, "seat") == 0) {
-            integer slot = (integer)llDeleteSubString(tag, 0, 3);
-            while (llGetListLength(gTokens) <= slot) gTokens += [NULL_KEY];
-            gTokens = llListReplaceList(gTokens, [id], slot, slot);
-            // v0.3.0: measure the pebble's flush height from its real
-            // bounding box; the next placement uses it
             list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gPbDz = -bbMin.z;
+            if (llGetListLength(bb) == 2) {
+                vector bbMin = llList2Vector(bb, 0);
+                gPbDz = -bbMin.z;
+            }
+            // re-seat flush with the measured pebble
+            vector np = rp;
+            np.z += gPbDz;
+            sendO(id, "MOVE|" + (string)np);
             if (slot < llGetListLength(gSeatColors))
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)llList2Vector(gSeatColors, slot));
-        } else if (tag == "house" || tag == "hotel") {
-            gMarkerKeys += [id];
-            // v0.3.0: measure the marker's seating the same way
+                sendO(id, "COLOR|" + (string)llList2Vector(gSeatColors, slot));
+        } else if (tag == "house" || tag == "hotel" || tag == "testmk") {
+            if (tag == "testmk") gTestMk = id;
+            else gMarkerKeys += [id];
             list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gMkDz = -bbMin.z;
-            if (tag == "house")
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)HOUSE_COLOR);
-            else
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)HOTEL_COLOR);
-        } else if (tag == "testpb") {
-            // calibration check items: measured and tinted like the real
-            // ones, but tracked separately so a game render sweeps them
-            gTestPb = id;
-            list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gPbDz = -bbMin.z;
-            if (llGetListLength(gSeatColors) > 0)
-                llRegionSayTo(id, gDialogCh,
-                    "COLOR|" + (string)llList2Vector(gSeatColors, 0));
-        } else if (tag == "testmk") {
-            gTestMk = id;
-            list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gMkDz = -bbMin.z;
-            llRegionSayTo(id, gDialogCh, "COLOR|" + (string)HOUSE_COLOR);
-        } else if (tag == "testdie") {
-            gTestDie = id;
-            list bb = llGetBoundingBox(id);
-            vector bbMin = llList2Vector(bb, 0);
-            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
-            llRegionSayTo(id, gDialogCh, "FACE|6");
+            if (llGetListLength(bb) == 2) {
+                vector bbMin = llList2Vector(bb, 0);
+                gMkDz = -bbMin.z;
+            }
+            vector np = rp;
+            np.z += gMkDz;
+            sendO(id, "MOVE|" + (string)np);
+            if (tag == "hotel") sendO(id, "COLOR|" + (string)HOTEL_COLOR);
+            else sendO(id, "COLOR|" + (string)HOUSE_COLOR);
         }
     }
     link_message(integer sender, integer num, string str, key id) {

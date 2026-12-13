@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.2
+// SECOND LIFE PROPERTY TRADING BOARD GAME - TEMP MARKER  v0.3.3
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -11,8 +11,8 @@
 // object is rezzed for every house AND hotel; the board tints it
 // HOUSE_COLOR or HOTEL_COLOR right after rez. Protocol (rez param =
 // channel): COLOR|<vector>, POOF. Whole linkset temp on rez.
-// v0.3.2: header notes summarized, no functional changes. Full
-// changelog: repo commit history and the project canvas.
+// v0.3.3: takes MOVE|<pos> so the renderer can re-seat a freshly bound
+// marker flush on the board. Full changelog: repo history + canvas.
 // ============================================================================
 
 key     gBoard = NULL_KEY;
@@ -36,6 +36,9 @@ default {
             llSetLinkColor(LINK_SET,
                            (vector)llDeleteSubString(msg, 0, 5),
                            ALL_SIDES);
+        } else if (llSubStringIndex(msg, "MOVE|") == 0) {
+            vector p = (vector)llDeleteSubString(msg, 0, 4);
+            if (p != ZERO_VECTOR) llSetPos(p);
         } else if (msg == "POOF") llDie();
     }
 }

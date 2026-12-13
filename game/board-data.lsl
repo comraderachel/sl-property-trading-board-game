@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - DATA + UI SCRIPT  v0.9.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,8 +15,9 @@
 // pending-card interaction (CARDW/TICK on 7403, answers EV|CARD or
 // EV|TIMEOUT on 7404); owns the deck prims. Channels: 7401 -> renderer,
 // 7403 -> data, 7404 -> engine, 7405 engine -> banker.
-// v0.9.3: header notes summarized, no functional changes. Full
-// changelog: repo commit history and the project canvas.
+// v0.9.4: showWin rate-limits llDialog to one window per avatar per
+// 3 s (throttle guard; a skipped window re-opens by touching the
+// board). Full changelog: repo commit history and the project canvas.
 // ============================================================================
 
 string  NOTE = "Board Data";   // notecard name in the root inventory
@@ -28,6 +29,8 @@ integer gAdminCh = 1;   // owner-only admin channel; say "menu"
 integer gDialogCh;        // dialog channel from the object key
 integer gDlgLsn = -1;      // dialog listen: armed per window, one press
 integer gObjCh;           // dice relay channel: dialog channel - 1
+key     gLastDlgTo = NULL_KEY;   // throttle guard: last dialog target
+integer gLastDlgT = 0;           // throttle guard: last dialog time
 integer gAdmLsn = -1;      // admin listen: always on, owner only
 string  gCtx = "";         // which window is open (UI-side context)
 string  gPlCsv = "";       // players mirror from SYNC
@@ -119,8 +122,14 @@ integer pairVal(string csv, integer space) {
     }
     return -1;
 }
-// arm the listen and show a window
+// arm the listen and show a window. v0.9.4: at most one window per
+// avatar per 3 s, or the region throttles llDialog; a skipped window
+// is re-opened by touching the board (the turn whisper says so)
 showWin(key id, string text, list btns) {
+    integer now = llGetUnixTime();
+    if (id == gLastDlgTo && now - gLastDlgT < 3) return;
+    gLastDlgTo = id;
+    gLastDlgT = now;
     llListenControl(gDlgLsn, TRUE);
     llDialog(id, text, btns, gDialogCh);
 }
