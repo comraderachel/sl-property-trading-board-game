@@ -1,10 +1,15 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.3
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.3.4
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 // The script is MPL-2.0 and must remain full permission and source-visible
 // if you redistribute it.
+// v0.3.4: compile fix, same rule as v0.3.3. The object_rez
+// measurement lines used llList2Float(bb, 0).z: member access on a
+// call result (illegal) AND a type error, since llList2Float returns
+// a float. The bounding box list holds vectors; all seven lines now
+// read llList2Vector(bb, 0) into a local first.
 // v0.3.3: compile fix. LSL forbids component access on a call result
 // (llGetScale().z is invalid syntax); dieSpot and calShow now read
 // the vector into a local before using .z.
@@ -392,13 +397,15 @@ default {
             gDieK1 = id;
             // v0.3.0: measure the die so its spot z is real, not assumed
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gDieMinZ = llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
             if (gDie1 >= 1) llRegionSayTo(id, gDialogCh,
                 "FACE|" + (string)gDie1);
         } else if (tag == "die2") {
             gDieK2 = id;
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gDieMinZ = llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
             if (gDie2 >= 1) llRegionSayTo(id, gDialogCh,
                 "FACE|" + (string)gDie2);
         } else if (llSubStringIndex(tag, "seat") == 0) {
@@ -408,7 +415,8 @@ default {
             // v0.3.0: measure the pebble's flush height from its real
             // bounding box; the next placement uses it
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gPbDz = -llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gPbDz = -bbMin.z;
             if (slot < llGetListLength(gSeatColors))
                 llRegionSayTo(id, gDialogCh,
                     "COLOR|" + (string)llList2Vector(gSeatColors, slot));
@@ -416,7 +424,8 @@ default {
             gMarkerKeys += [id];
             // v0.3.0: measure the marker's seating the same way
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gMkDz = -llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gMkDz = -bbMin.z;
             if (tag == "house")
                 llRegionSayTo(id, gDialogCh,
                     "COLOR|" + (string)HOUSE_COLOR);
@@ -428,19 +437,22 @@ default {
             // ones, but tracked separately so a game render sweeps them
             gTestPb = id;
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gPbDz = -llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gPbDz = -bbMin.z;
             if (llGetListLength(gSeatColors) > 0)
                 llRegionSayTo(id, gDialogCh,
                     "COLOR|" + (string)llList2Vector(gSeatColors, 0));
         } else if (tag == "testmk") {
             gTestMk = id;
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gMkDz = -llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gMkDz = -bbMin.z;
             llRegionSayTo(id, gDialogCh, "COLOR|" + (string)HOUSE_COLOR);
         } else if (tag == "testdie") {
             gTestDie = id;
             list bb = llGetBoundingBox(id);
-            if (llGetListLength(bb) == 2) gDieMinZ = llList2Float(bb, 0).z;
+            vector bbMin = llList2Vector(bb, 0);
+            if (llGetListLength(bb) == 2) gDieMinZ = bbMin.z;
             llRegionSayTo(id, gDialogCh, "FACE|6");
         }
     }
