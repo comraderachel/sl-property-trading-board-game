@@ -1,5 +1,5 @@
 // ============================================================================
-// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.1
+// SECOND LIFE PROPERTY TRADING BOARD GAME - RENDERER SCRIPT  v0.4.2
 // This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
@@ -15,11 +15,12 @@
 // RELOAD, CALSHOW. Boot asks the engine on num 7402 (RQ) for a
 // re-render. The Die/Pebble/Marker objects take DIE| FACE| MOVE|
 // COLOR| POOF on the board dialog channel.
-// v0.4.1: renderAll re-sends the seat COLOR| with every MOVE| (the
-// bind-time COLOR| races the pebble's listen registration, so pebbles
-// sometimes stayed default white). v0.4.0: per-die ensure, flush
-// re-seat via MOVE| at bind, DICEROLL tumbles bound dice. Full
-// changelog: repo commit history and the project canvas.
+// v0.4.2: owner bars - one temp "Owner Bar" object per owned space,
+// rezzed under the price (BAR_OFF) and tinted with the owner's seat
+// color, rendered state-driven from the "own" linkset key. v0.4.1:
+// renderAll re-sends the seat COLOR| with every MOVE| (bind-time
+// COLOR| raced the pebble's listen). v0.4.0: per-die ensure, flush
+// re-seat via MOVE| at bind. Full changelog: repo history + canvas.
 // ============================================================================
 
 integer TEMP_REFRESH_S = 45;   // temp prims die in ~60s; rebuild cycle
@@ -32,6 +33,9 @@ vector  DICE_OFF2 = <0.025, 0.0, 0.0>;
 // reverse, swap these two literals.
 vector  HOUSE_COLOR = <0.05, 0.3, 0.1>;    // dark green
 vector  HOTEL_COLOR = <0.45, 0.05, 0.05>;  // dark red
+// owner bar: offset from the space center, under the price (edit to
+// match the art); z is computed from the measured bar like the others
+vector  BAR_OFF = <0.0, -0.055, 0.0>;
 // seat colors for the glass pebbles (seat 0..3), edit to taste
 list gSeatColors = [<1.0, 0.25, 0.25>, <0.25, 0.5, 1.0>,
                     <0.3, 0.9, 0.45>, <0.95, 0.8, 0.25>];
@@ -46,6 +50,8 @@ list   gTokens;             // pebble key per seat, bound in object_rez
 list   gPbSeat; list gPbSpace; list gPbNudge;   // display cache for refresh
 string gMarkerCsv = "";     // last marker render, cached for refresh
 list   gMarkerKeys;         // live house/hotel keys (POOF targets)
+string gBarCsv = "";        // last owner-bar render, cached for refresh
+list   gBarKeys;            // live owner-bar keys (POOF targets)
 list   gRezQueue;           // bind tags in rez order
 list   gRezPos;             // base rez pos (pre-flush-z) per queued tag
 integer gTempStamp = 0;     // unix time of the last temp rebuild
@@ -55,6 +61,7 @@ integer gRunning = FALSE;   // a game is on: keep the refresh cycle
 // reports its actual bounding box
 float gPbDz = -0.00012;   // pebble origin above the space surface
 float gMkDz = 0.05;       // marker origin above the space surface
+float gBarDz = 0.01;      // owner-bar origin above the space surface
 float gDieMinZ = -0.01;   // die bounding-box bottom (origin-centered die)
 key gTestPb = NULL_KEY; key gTestMk = NULL_KEY; key gTestDie = NULL_KEY;
 
@@ -99,7 +106,10 @@ poofAll() {
     sendO(gDieK1, "POOF"); sendO(gDieK2, "POOF");
     for (i = 0; i < llGetListLength(gMarkerKeys); i++)
         sendO(llList2Key(gMarkerKeys, i), "POOF");
+    for (i = 0; i < llGetListLength(gBarKeys); i++)
+        sendO(llList2Key(gBarKeys, i), "POOF");
     gTokens = []; gDieK1 = NULL_KEY; gDieK2 = NULL_KEY; gMarkerKeys = [];
+    gBarKeys = [];
     gDiceRoll = FALSE;
     gRezQueue = []; gRezPos = [];
 }
@@ -219,6 +229,28 @@ renderMarkersFrom(string csv) {
         }
     }
 }
+// owner bars: one per owned space from the "own" pair key
+// (space,flatRow); the bar is tinted with the owner's seat color
+renderBarsFrom(string csv) {
+    integer i;
+    for (i = 0; i < llGetListLength(gBarKeys); i++)
+        sendO(llList2Key(gBarKeys, i), "POOF");
+    gBarKeys = [];
+    gBarCsv = csv;
+    if (llGetInventoryType("Owner Bar") != INVENTORY_OBJECT) return;
+    list h = llParseString2List(csv, [","], []);
+    integer i2;
+    for (i2 = 0; i2 + 1 < llGetListLength(h); i2 += 2) {
+        integer space = llList2Integer(h, i2);
+        integer row = llList2Integer(h, i2 + 1);
+        gRezQueue += ["bar|" + (string)row];
+        vector pos = spacePos(space, 0) + BAR_OFF;
+        gRezPos += [pos];
+        pos.z += gBarDz;
+        llRezObject("Owner Bar", pos, ZERO_VECTOR,
+                    llGetRootRotation(), gDialogCh);
+    }
+}
 // the region sweeps temp prims ~60s after rez: rebuild everything from
 // the display cache on a wallclock cycle
 refreshAll() {
@@ -230,6 +262,7 @@ refreshAll() {
                     llList2Integer(gPbSpace, i),
                     llList2Integer(gPbNudge, i));
     if (gMarkerCsv != "") renderMarkersFrom(gMarkerCsv);
+    if (gBarCsv != "") renderBarsFrom(gBarCsv);
     gTempStamp = llGetUnixTime();
 }
 clearAll() {
@@ -237,7 +270,7 @@ clearAll() {
     poofTests();
     llSetText("", <1.0, 1.0, 1.0>, 0.0);   // game over: clear status
     gPbSeat = []; gPbSpace = []; gPbNudge = [];
-    gMarkerCsv = "";
+    gMarkerCsv = ""; gBarCsv = "";
     gRunning = FALSE;
     llSetTimerEvent(0.0);
 }
@@ -282,6 +315,10 @@ renderAll() {
         llParseString2List(llLinksetDataRead("houses"), [";", ","], []),
         ",");
     if (hcsv != gMarkerCsv) renderMarkersFrom(hcsv);
+    string ocsv = llDumpList2String(
+        llParseString2List(llLinksetDataRead("own"), [";", ","], []),
+        ",");
+    if (ocsv != gBarCsv) renderBarsFrom(ocsv);
     list dv = llParseString2List(llLinksetDataRead("dice"), [","], []);
     gDie1 = llList2Integer(dv, 0);
     gDie2 = llList2Integer(dv, 1);
@@ -453,6 +490,22 @@ default {
             sendO(id, "MOVE|" + (string)np);
             if (slot < llGetListLength(gSeatColors))
                 sendO(id, "COLOR|" + (string)llList2Vector(gSeatColors, slot));
+        } else if (llSubStringIndex(tag, "bar|") == 0) {
+            // owner bar: measure flush height, re-seat, tint seat color
+            integer brow = (integer)llDeleteSubString(tag, 0, 3);
+            gBarKeys += [id];
+            list bb = llGetBoundingBox(id);
+            if (llGetListLength(bb) == 2) {
+                vector bbMin = llList2Vector(bb, 0);
+                gBarDz = -bbMin.z;
+            }
+            vector np = rp;
+            np.z += gBarDz;
+            sendO(id, "MOVE|" + (string)np);
+            integer seat = brow / 6;
+            if (seat < llGetListLength(gSeatColors))
+                sendO(id, "COLOR|" +
+                    (string)llList2Vector(gSeatColors, seat));
         } else if (tag == "house" || tag == "hotel" || tag == "testmk") {
             if (tag == "testmk") gTestMk = id;
             else gMarkerKeys += [id];
