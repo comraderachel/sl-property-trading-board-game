@@ -20,7 +20,7 @@ MPL-2.0. See [LICENSE](LICENSE) for the full Mozilla Public License 2.0 text. Ev
 
 ## Files
 
-Two folders: `game/` holds the scripts that run the game (the four board scripts plus the scripts inside the Die, Player Pebble and Marker objects); `setup/` holds the dev tools that are not needed for a running game (the calibration probe that reads and dumps the board touch locations, and the die face mapper).
+One folder: `game/` holds the scripts that run the game (the four board scripts plus the scripts inside the Die, Player Pebble and Marker objects). Board calibration is built into the Board Data script (owner menu Calibrate) and the die face mapper is built into the Die object, so no separate dev-tool scripts are needed.
 
 | File | Goes in | What it does |
 | --- | --- | --- |
@@ -32,8 +32,6 @@ Two folders: `game/` holds the scripts that run the game (the four board scripts
 | `game/die.lsl` | The "Die" inventory object | Keyframed tumble on DIE, settles instantly on FACE, temp-on-rez, POOF self-destruct; rezzed by hand it enters owner face-mapping mode (built-in die mapper, mapping stored in the object description) |
 | `game/player-pebble.lsl` | The "Player Pebble" inventory object | Player token: MOVE, COLOR, POOF commands, temp-on-rez |
 | `game/marker.lsl` | The "Marker" inventory object (2-prim linkset) | House/hotel marker: LINK_SET temp flag and tint, POOF self-destruct |
-| `setup/probe.lsl` | Dev tool, root prim, temporary | 40-space calibration probe: captures board-space centers into linkset data |
-| `setup/die-mapper.lsl` | Dev tool, inside a test die, temporary | Captures the die face-to-pip axis assignment (superseded by the built-in mapper in die v0.4.0; kept as a standalone tool) |
 
 ## Setup
 
